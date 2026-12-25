@@ -27,6 +27,7 @@ func days(n: int) -> void:
 		App.advance()
 	while main.sheet_open():
 		main.close_sheet()
+	Kit.clear(main._toasts)
 	main._on_tick()
 	App.changed.emit()
 
