@@ -23,7 +23,11 @@ func build() -> void:
 	where.add_theme_constant_override("icon_max_width", 16)
 	_view.ready.connect(func():
 		_view.add_child(_on_the_way())
-		_view.add_child(where))  # after the sky, so it is drawn on top
+		_view.add_child(where)  # after the sky, so it is drawn on top
+		if not wide:  # the side bar has it on wide screens
+			var gear := Kit.icon_button("gear-six", "plain", "Settings", func(): Settings.open(main))
+			_view.add_child(gear)
+			gear.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10))
 	var bg := ColorRect.new()
 	bg.color = Kit.PAPER
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -231,7 +231,7 @@ func live() -> void:
 			main.show_screen("town")
 			await frames(2)
 			var switcher: Array = buttons(main.current).filter(func(b): return b.tooltip_text == "Choose a market")
-			ok(switcher.size() == 1 and switcher[0].get_index() == switcher[0].get_parent().get_child_count() - 1, key + " market button is on top")
+			ok(switcher.size() == 1 and switcher[0].get_index() > switcher[0].get_parent().get_child_count() - 3, key + " market button is on top")
 			for id in 2:
 				main.show_screen("company", {"id": id})
 				await frames(2)
@@ -1068,6 +1068,20 @@ func touch() -> void:
 		ok(missed == 0, "%d of 8 %s taps on buildings were missed" % [missed, kind])
 	if part != "rest":
 		return
+	# everything the side bar has on a desktop can be reached on a phone
+	main.show_screen("town")
+	Kit.clear(main._toasts)
+	await frames(3)
+	var gear: Array = _reachable(main.current).filter(func(h): return h[0].tooltip_text == "Settings")
+	ok(gear.size() == 1, "the street has a settings button")
+	ok(gear[0][0].size.x < 56.0 and gear[0][0].size.y < 56.0, "it is no bigger than other buttons: %s" % gear[0][0].size)
+	await Finger.tap(v, gear[0][1], "shaky")
+	await frames(3)
+	ok(main.sheet_open() and texts(main._sheets, []).has("Updates") == (App.updater.kind != "") and texts(main._sheets, []).has("Play on all your devices"), "it opens the settings")
+	main.close_sheet()
+	main.show_screen("academy")
+	await frames(3)
+	ok(buttons(main.current).any(func(b): return b.text == "Open the glossary"), "the glossary is in the academy")
 	# a touch beside a sheet closes it, and does nothing to what lies behind
 	for x in [["portfolio", {}], ["academy", {}], ["town", {}]]:
 		main.show_screen(x[0], x[1].duplicate())
