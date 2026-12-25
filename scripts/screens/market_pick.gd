@@ -71,9 +71,14 @@ static func show_opening(main: Main, key: String) -> void:
 
 ## Calls `fn` whenever that market is a step further, for as long as `node` is on screen.
 static func follow(node: Node, key: String, fn: Callable) -> void:
+	var me: WeakRef = weakref(node)
+	var now := func():
+		var n: Node = me.get_ref()
+		if n and n.is_inside_tree():  # the player may have left before the finger was up
+			fn.call()
 	var step := func(k: String):
 		if k == key:
-			fn.call()
+			App.when_free(now)
 	App.opening.connect(step)
 	App.opened.connect(step)
 	node.tree_exited.connect(func():

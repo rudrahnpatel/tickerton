@@ -21,7 +21,7 @@ static func make(cols: Array, rows: Array, on_tap: Callable = Callable()) -> Con
 
 static func paint(b: Button, color: Color) -> void:
 	for st in ["normal", "hover", "pressed", "hover_pressed"]:
-		b.add_theme_stylebox_override(st, Kit.box(color if st == "normal" else color.lerp(Kit.PLUM, 0.1), 9))
+		b.add_theme_stylebox_override(st, Kit.box(color if st == "normal" or Kit.finger() else color.lerp(Kit.PLUM, 0.1), 9))
 	var ring := Kit.box(Color.TRANSPARENT, 10)
 	ring.draw_center = false
 	ring.border_color = Kit.SKY_DEEP

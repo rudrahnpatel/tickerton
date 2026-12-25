@@ -32,15 +32,15 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	theme = Kit.theme()
 	App.go.connect(show_screen)
-	App.ticked.connect(_on_tick)
-	App.changed.connect(_on_changed)
+	App.ticked.connect(func(): App.when_free(_on_tick))
+	App.changed.connect(func(): App.when_free(_on_changed))
 	App.toast.connect(toast)
-	App.reported.connect(_on_report)
+	App.reported.connect(func(q): App.when_free(_on_report.bind(q)))
 	App.linked.connect(_fill_top)
-	App.adopted.connect(_on_adopted)
+	App.adopted.connect(func(): App.when_free(_on_adopted))
 	App.opened.connect(_on_opened)
 	App.opening.connect(_on_opening)
-	App.updater.changed.connect(_on_update)
+	App.updater.changed.connect(func(): App.when_free(_on_update))
 	var beat := Timer.new()  # keeps the age of live prices honest
 	beat.wait_time = 5.0
 	beat.autostart = true
@@ -304,6 +304,7 @@ func _build_nav() -> Control:
 		btn.pressed.connect(func():
 			Sfx.play("tap")
 			show_screen(n[0], {}))
+		Kit.react(btn)
 		box.add_child(btn)
 	return p
 
@@ -428,9 +429,12 @@ func open_sheet(title: String, closable: bool = true, foot: Control = null, widt
 	var dim := ColorRect.new()
 	dim.color = Color(Kit.PLUM_DEEP, 0.62)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var from := [false]
 	dim.gui_input.connect(func(e):
-		if closable and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-			close_sheet())
+		if closable and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			if from[0] and not e.pressed:  # on the way up, or the same tap would press what lies behind
+				close_sheet()
+			from[0] = e.pressed)
 	layer.add_child(dim)
 	var panel := PanelContainer.new()
 	var b := Kit.box(Kit.PAPER, 22)
@@ -505,9 +509,11 @@ func toast(text: String, kind: String, act: String = "", fn: Callable = Callable
 	b.shadow_size = 7
 	b.shadow_offset = Vector2(0, 3)
 	p.add_theme_stylebox_override("panel", b)
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.mouse_filter = Control.MOUSE_FILTER_STOP  # a tap puts it away instead of pressing what it covers
+	p.gui_input.connect(func(e):
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
+			p.queue_free())
 	var row := Kit.hbox(9)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(Kit.icon(l[2], 21, l[1]))
 	row.add_child(Kit.label(text, 15, l[1], "semi", true))
 	if act != "":

@@ -7,6 +7,8 @@ run books -s tests/sim_probe.gd
 run live -s tests/live_probe.gd
 for p in lessons games cloud opening update; do run play-$p res://tests/play.tscn -- $p; done
 for k in nse bse us; do run live-$k res://tests/play.tscn -- live $k; done
+for p in a b rest; do run touch-$p res://tests/play.tscn -- touch $p; done
+for p in 'town lessons' 'town screens' 'nse lessons' 'nse screens' 'us screens'; do run layout-${p// /-} res://tests/play.tscn -- layout $p; done
 for i in 0 1 2; do run screens-$i res://tests/play.tscn -- screens $i; done
 for r in '1 3' '4 6' '7 8'; do run season-${r// /-} res://tests/play.tscn -- season $r; done
 wait

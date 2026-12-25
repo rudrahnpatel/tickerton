@@ -107,7 +107,7 @@ func _put_foot(b: Control, bg: Color, extra: Control = null) -> void:
 	p.add_child(c)
 	_foot.add_child(p)
 	if b is Button and not b.disabled:
-		b.grab_focus()
+		b.grab_focus(Kit.finger())  # Enter works, without a ring nobody asked for on a phone
 
 
 func _advance() -> void:
@@ -292,8 +292,7 @@ func _slide() -> void:
 		var sign_text := Fmt.MINUS if v < 0 else ""
 		var n := ("%.1f" % absf(v)) if _step.step < 1.0 else Fmt.commas(roundi(absf(v)))
 		return sign_text + _step.pre + n + _step.post
-	var l := Kit.label("", 40, Kit.INK, "sign")
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var l := Kit.Big.new(40, Kit.INK)
 	var s := HSlider.new()
 	s.min_value = _step.min
 	s.max_value = _step.max
@@ -302,8 +301,8 @@ func _slide() -> void:
 	s.value = mid if absf(mid - _step.a) > _step.step * 0.5 else mid + _step.step * 2.0
 	s.custom_minimum_size.y = 44
 	s.accessibility_name = _step.q
-	l.text = show.call(s.value)
-	s.value_changed.connect(func(v): l.text = show.call(v))
+	l.say(show.call(s.value))
+	s.value_changed.connect(func(v): l.say(show.call(v)))
 	var c := Kit.card(Kit.CARD, 18, 14)
 	c[1].add_child(l)
 	c[1].add_child(s)

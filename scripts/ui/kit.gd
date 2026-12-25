@@ -219,6 +219,57 @@ static func card(bg: Color = CARD, padding: float = 16.0, gap_px: int = 10, radi
 	return [p, v]
 
 
+## Phones have no hovering; there the last thing touched would stay tinted.
+static func finger() -> bool:
+	return OS.has_feature("mobile")
+
+
+## Shows a press at once, and long enough to see even when the tap was over within one frame.
+static func react(b: BaseButton, what: CanvasItem = null) -> void:
+	var on := what if what else b as CanvasItem
+	var tw: Array[Tween] = [null]
+	b.button_down.connect(func():
+		if tw[0]:
+			tw[0].kill()
+		on.modulate = Color(0.8, 0.77, 0.84))
+	b.button_up.connect(func():
+		if on.is_inside_tree():
+			tw[0] = on.create_tween()
+			tw[0].tween_property(on, "modulate", Color.WHITE, 0.2)
+		else:
+			on.modulate = Color.WHITE)
+
+
+## Number in shop-sign letters that gets smaller rather than wider than its place.
+class Big extends Label:
+	var most := 40
+
+	func _init(size_px: int, color: Color) -> void:
+		most = size_px
+		clip_text = true  # so it never asks for more width than there is
+		horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_theme_font_override("font", Kit.font("sign"))
+		add_theme_font_size_override("font_size", most)
+		add_theme_color_override("font_color", color)
+		custom_minimum_size.y = Kit.font("sign").get_height(most)
+		resized.connect(_fit)
+
+	func say(t: String) -> void:
+		text = t
+		_fit()
+
+	func _fit() -> void:
+		var px := most
+		if size.x > 1.0:
+			while px > 12 and get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x > size.x - 2.0:
+				px -= 1
+		if px != get_theme_font_size("font_size"):
+			add_theme_font_size_override("font_size", px)
+
+
 ## Chunky button. Kinds: primary, dark, plain, quiet, good, bad.
 static func button(text: String, kind: String = "primary", icon_name: String = "", on_press: Callable = Callable()) -> Button:
 	var b := Button.new()
@@ -236,6 +287,7 @@ static func button(text: String, kind: String = "primary", icon_name: String = "
 		b.add_theme_constant_override("icon_max_width", 22)
 		b.add_theme_constant_override("h_separation", 8)
 	paint_button(b, kind)
+	react(b)
 	if on_press.is_valid():
 		b.pressed.connect(on_press)
 	b.pressed.connect(func(): Sfx.play("tap"))
@@ -256,7 +308,7 @@ static func paint_button(b: Button, kind: String) -> void:
 	var lip := 0 if kind == "quiet" else 4
 	for st in ["normal", "hover", "pressed", "disabled"]:
 		var c: Color = l[0]
-		if st == "hover":
+		if st == "hover" and not finger():
 			c = c.lightened(0.12) if c.get_luminance() < 0.8 else c.darkened(0.03)
 		var s := box(c, 13, 0)
 		s.content_margin_left = 16
@@ -323,6 +375,7 @@ static func tabs(items: Array, active: String, on_pick: Callable, small: bool = 
 			Sfx.play("tap")
 			mark_tab(row, key, dark)
 			on_pick.call(key))
+		react(b)
 		row.add_child(b)
 	mark_tab(row, active, dark)
 	return row
@@ -357,7 +410,7 @@ static func tap_card(on_press: Callable, bg: Color = CARD, padding: float = 14.0
 	b.mouse_filter = Control.MOUSE_FILTER_PASS
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	for st in ["normal", "hover", "pressed", "hover_pressed"]:
-		var s := box(bg if st == "normal" else bg.darkened(0.05), 16)
+		var s := box(bg if st == "normal" or finger() else bg.darkened(0.05), 16)
 		s.border_color = Color(INK, 0.10)
 		s.border_width_bottom = 3
 		b.add_theme_stylebox_override(st, s)
@@ -370,10 +423,10 @@ static func tap_card(on_press: Callable, bg: Color = CARD, padding: float = 14.0
 		Sfx.play("tap")
 		on_press.call())
 	holder.add_child(b)
+	react(b, holder)
 	var v := vbox(6)
 	var m := pad(v, padding, padding, padding, padding + 2)
-	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED  # it lies over the button, so everything in it must let taps through
 	holder.add_child(m)
 	return [holder, v, b]
 
@@ -389,6 +442,8 @@ static func row_button(content: Control, min_height: float) -> Array:
 	b.mouse_filter = Control.MOUSE_FILTER_PASS
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	holder.add_child(b)
+	react(b, holder)
+	content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	holder.add_child(content)
 	return [holder, b]
 

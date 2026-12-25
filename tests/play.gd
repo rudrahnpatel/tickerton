@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its real screens and checks the rules hold.
-## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>|cloud|opening|update
+## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>|cloud|opening|update|touch <a|b|rest>|layout <town|nse|bse|us> <lessons|screens>
 var main: Main
 var fails := 0
 var checks := 0
@@ -14,6 +14,13 @@ func _ready() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	var what: String = OS.get_cmdline_user_args()[0]
+	if what in ["touch", "layout"]:  # these need a real phone-sized window
+		var size := Vector2i(400, 860) if OS.get_cmdline_user_args()[-1] != "small" else Vector2i(360, 640)
+		get_window().size = size
+		get_window().content_scale_size = size
+		await frames(3)
+		main._on_resize()
+		ok(Vector2i(get_viewport().get_visible_rect().size) == size and not main.wide, "the window is a phone: %s" % get_viewport().get_visible_rect().size)
 	await call(what)
 	print("%s: %d checks, %d failed" % [what, checks, fails])
 	get_tree().quit()
@@ -886,6 +893,260 @@ func real() -> void:
 			Kit.clear(main._toasts)
 			await frames(50)
 			get_viewport().get_texture().get_image().save_png("%s/%s_%s_%s%s.png" % [a[2], key, x[0], x[1].get("id", ""), x[1].get("tab", "")])
+
+# --- nothing may run past the edge
+
+## Everything on show whose box sticks out of the screen, and text that is cut off.
+func _spills(n: Node, out: Array, room: Rect2) -> Array:
+	if n is Control:
+		if not n.is_visible_in_tree() or n is TownView:
+			return out
+		if n is Label and n.clip_text and n.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING and n.get_theme_font("font").get_string_size(n.text, HORIZONTAL_ALIGNMENT_LEFT, -1, n.get_theme_font_size("font_size")).x > n.size.x + 1.0:
+			out.append("'%s' is cut off" % n.text.left(40))
+		var r: Rect2 = n.get_global_rect()
+		if r.size.x > 0.0 and (r.end.x > room.end.x + 1.0 or r.position.x < room.position.x - 1.0):
+			var words := texts(n, []).filter(func(t): return t != "")
+			out.append("%s '%s' by %d" % [n.get_class(), words[0].left(40) if words.size() else "", maxf(r.end.x - room.end.x, room.position.x - r.position.x)])
+			if not n is Container:
+				return out
+	for c in n.get_children():
+		_spills(c, out, room)
+	return out
+
+var _seen_spills := {}
+
+func _fits(what: String) -> void:
+	await frames(3)
+	checks += 1
+	var bad := _spills(main._holder, [], get_viewport().get_visible_rect()) + _spills(main._sheets, [], get_viewport().get_visible_rect()) + _spills(main._top, [], get_viewport().get_visible_rect())
+	if bad.size() > 0 and not _seen_spills.has(bad[-1]):
+		_seen_spills[bad[-1]] = true
+		fails += 1
+		print("FAIL %s: %s" % [what, bad[-1]])
+
+func layout() -> void:
+	var a := OS.get_cmdline_user_args()
+	var key := a[1]
+	if key == "town":
+		for d in 130:
+			App.advance()
+	else:
+		FakeWorld.join(key, true)
+	App.book.s.cash = App.book.s.cash + 1e7
+	for id in [0, 1, 3, 5]:
+		App.buy(id, 1234, "hunch", [], App.market.price(id) * 0.9, 0.0)
+	if a[2] == "lessons":
+		for id in Lessons.ALL:
+			for i in Lessons.ALL[id].steps.size():
+				main.show_screen("lesson", {"id": id})
+				var s: LessonScreen = main.current
+				s._queue = s._queue.slice(i)
+				s._next()
+				await _fits("%s, %s step %d (%s)" % [key, id, i, s._step.t])
+				if s._step.t == "slide":
+					var sl: HSlider = s._body.find_children("*", "HSlider", true, false)[0]
+					for v in [sl.min_value, sl.max_value]:
+						sl.value = v
+						await _fits("%s, %s step %d at %s" % [key, id, i, v])
+				if s._step.t in ["pick", "tap", "slide", "order"]:
+					s._answer(false)
+					await _fits("%s, %s step %d answered" % [key, id, i])
+			main.current._queue = []
+			main.current._next()
+			await _fits("%s, %s finished" % [key, id])
+			while main.sheet_open():
+				main.close_sheet()
+		return
+	for id in range(-1, App.market.s.companies.size()):
+		for tab in CompanyScreen.TABS:
+			main.show_screen("company", {"id": id, "tab": tab[0]})
+			await _fits("%s, company %d %s" % [key, id, tab[0]])
+		for sheet in ["balance", "cash"]:
+			main.show_screen("company", {"id": id, "tab": "reports", "sheet": sheet, "line": "equity"})
+			await _fits("%s, company %d %s" % [key, id, sheet])
+		Trade.buy(main, id)
+		await _fits("%s, buying %d" % [key, id])
+		main.close_sheet()
+		if App.book.shares(id) > 0:
+			Trade.sell(main, id)
+			await _fits("%s, selling %d" % [key, id])
+			main.close_sheet()
+	for n in ["town", "portfolio", "academy", "practice", "words", "review"]:
+		main.show_screen(n)
+		await _fits("%s, %s" % [key, n])
+	for n in ["duel", "flags", "guess", "runner"]:
+		for i in 6:
+			main.show_screen(n)
+			await _fits("%s, %s %d" % [key, n, i])
+			if n == "duel":
+				main.current._choose(0)
+				await _fits("%s, %s %d answered" % [key, n, i])
+	Settings.open(main)
+	await _fits(key + ", settings")
+	main.close_sheet()
+	MarketPick.open(main)
+	await _fits(key + ", markets")
+	main.close_sheet()
+	MarketPick.rules(main)
+	await _fits(key + ", rules")
+	main.close_sheet()
+	if key == "town":
+		ReportDay.open(main, 1)
+		await _fits(key + ", report day")
+		main.close_sheet()
+	await frames(20)
+
+# --- a finger on every button
+
+## Buttons a finger could reach right now, with where it would land.
+func _reachable(n: Node) -> Array:
+	var view := get_viewport().get_visible_rect()
+	var out := []
+	for b in buttons(n):
+		if not b.is_visible_in_tree():
+			continue
+		var r: Rect2 = b.get_global_rect()
+		var up: Node = b.get_parent()
+		while up is Control:
+			if up is ScrollContainer or up.clip_contents:
+				r = r.intersection(up.get_global_rect())
+			up = up.get_parent()
+		r = r.intersection(view)
+		if r.size.x > 20.0 and r.size.y > 20.0:
+			out.append([b, r.get_center()])
+	return out
+
+## What a button is called; cards take the first words on them.
+func _called(b: Button) -> String:
+	if b.text + b.tooltip_text != "":
+		return b.text if b.text != "" else b.tooltip_text
+	var words := texts(b.get_parent(), []).filter(func(t): return t != "")
+	return "card '%s' #%d" % [words[0] if words.size() else "", b.get_parent().get_index()]
+
+func touch() -> void:
+	Finger.start()
+	for d in 70:
+		App.advance()
+	App.book.s.cash = 5000.0
+	for id in [2, 5]:
+		App.buy(id, 3, "hunch", [], 0.0, 0.0)
+	var v := get_viewport()
+	var stops := [["town", {}], ["company", {"id": 2}], ["company", {"id": 2, "tab": "reports"}], ["company", {"id": 2, "tab": "checkup"}], ["company", {"id": 2, "tab": "chart"}], ["company", {"id": 2, "tab": "worth"}],
+		["portfolio", {}], ["academy", {}], ["practice", {}], ["words", {}], ["lesson", {"id": "price"}], ["duel", {}], ["flags", {}], ["guess", {}], ["runner", {}]]
+	var part: String = OS.get_cmdline_user_args()[1]
+	for kind in {"a": ["steady", "quick"], "b": ["shaky", "rolling"], "rest": []}[part]:
+		var lost := {}
+		var all := 0
+		for x in stops:
+			main.show_screen(x[0], x[1].duplicate())
+			while main.sheet_open():
+				main.close_sheet()
+			Kit.clear(main._toasts)
+			await frames(3)
+			for hit in _reachable(main):
+				var b: Button = hit[0]
+				var got := [0]
+				for c in b.pressed.get_connections():
+					b.pressed.disconnect(c.callable)
+				b.pressed.connect(func(): got[0] += 1)
+				await Finger.tap(v, hit[1], kind)
+				all += 1
+				if got[0] != 1:
+					var over := v.gui_get_hovered_control()
+					lost["%s: %s x%d (%s took it)" % [x[0], _called(b), got[0], over.get_class() + " " + "/".join(Array(str(main.get_path_to(over)).split("/")).slice(-3)) if over else "nothing"]] = true
+		ok(lost.is_empty(), "%d of %d %s taps on buttons went wrong: %s" % [lost.size(), all, kind, lost.keys().slice(0, 12)])
+		# buildings on the street
+		var missed := 0
+		for i in 8:
+			main.show_screen("town", {"at": i})
+			await frames(3)
+			var view: TownView = main.current._view
+			var p: Control = view._plots[i]
+			await Finger.tap(v, p.get_global_rect().get_center() + Vector2(0, 60), kind)
+			if main.screen_name != "company":
+				missed += 1
+		ok(missed == 0, "%d of 8 %s taps on buildings were missed" % [missed, kind])
+	if part != "rest":
+		return
+	# a touch beside a sheet closes it, and does nothing to what lies behind
+	for x in [["portfolio", {}], ["academy", {}], ["town", {}]]:
+		main.show_screen(x[0], x[1].duplicate())
+		Kit.clear(main._toasts)
+		main.open_sheet("A small sheet").add_child(Kit.label("Its top edge is far down the screen.", 16))
+		await frames(4)
+		ok(main._sheets.get_child(-1).get_child(1).position.y > 700.0, "the sheet leaves room above it")
+		var behind := _reachable(main.current).filter(func(h): return h[1].y < 690.0)
+		await Finger.tap(v, behind[0][1], "steady")
+		ok(not main.sheet_open() and main.screen_name == x[0], "a touch beside a sheet over %s went through it" % x[0])
+	main.show_screen("company", {"id": 2, "tab": "worth"})
+	main.toast("Something happened.", "good")
+	await frames(3)
+	var note: Control = main._toasts.get_child(0)
+	await Finger.tap(v, note.get_global_rect().get_center(), "shaky")
+	ok(not is_instance_valid(note) and main.current.args.tab == "worth", "a tap puts a message away and does not press what it covers")
+	# scrolling must not press, and the next tap must count
+	main.show_screen("academy")
+	await frames(3)
+	var card: Array = _reachable(main.current).filter(func(h): return h[1].y > 450.0)[0]
+	await Finger.drag(v, card[1], card[1] - Vector2(0, 160))
+	await frames(2)
+	ok(main.screen_name == "academy" and main.current.find_children("*", "ScrollContainer", true, false)[0].scroll_vertical > 60, "scrolling by a card scrolls")
+	await frames(40)
+	await Finger.tap(v, _reachable(main.current)[1][1], "steady")
+	ok(main.screen_name == "lesson", "a tap after scrolling counts")
+	main.show_screen("town", {"at": 5})
+	await frames(3)
+	var before: float = main.current._view.scroll_x
+	await Finger.drag(v, Vector2(300, 200), Vector2(120, 205))
+	ok(main.screen_name == "town" and main.current._view.scroll_x > before + 100.0, "strolling along the street is not a tap")
+	# the same while time runs, and with money changing under the finger
+	for x in [["town", {}], ["portfolio", {}], ["company", {"id": 2}]]:
+		main.show_screen(x[0], x[1].duplicate())
+		await frames(3)
+		var n := _reachable(main.current).size()
+		var missed := []
+		for i in n:
+			main.show_screen(x[0], x[1].duplicate())
+			Kit.clear(main._toasts)
+			await frames(3)
+			var hit: Array = _reachable(main.current)[i]
+			var name := _called(hit[0])
+			var got := [0]
+			for c in hit[0].pressed.get_connections():
+				hit[0].pressed.disconnect(c.callable)
+			hit[0].pressed.connect(func(): got[0] += 1)
+			Finger.down(v, hit[1], true)
+			await frames(2)
+			for k in 5:
+				App.advance()
+				App.ticked.emit()
+			App.changed.emit()
+			await frames(2)
+			Finger.down(v, hit[1], false)
+			await frames(2)
+			if got[0] != 1:
+				missed.append(name)
+			ok(App._later.is_empty() and App.touching == 0.0, "the screen catches up once the finger is off")
+		ok(missed.is_empty(), "%d of %d buttons on %s were rebuilt under the finger: %s" % [missed.size(), n, x[0], missed.slice(0, 8)])
+
+	# a market gets a step further while a finger is down, and the player leaves the street before lifting it
+	main.show_screen("town")
+	FakeWorld.fetch("us", true, 2)
+	await frames(2)
+	Finger.down(v, Vector2(200, 700), true)
+	await frames()
+	App.opening.emit("us")
+	main.show_screen("practice")
+	await frames(2)
+	Finger.down(v, Vector2(200, 700), false)
+	await frames(2)
+	main.show_screen("town")
+	await frames(2)
+	var chip: Array = buttons(main.current).filter(func(b): return b.has_meta("opening") and b.visible)
+	ok(chip.size() == 1 and chip[0].text.contains(" %d of " % App.openings["us"].done()), "the street shows how far the US market is")
+	App.stop_opening("us")
+	await frames(2)
+	ok(buttons(main.current).filter(func(b): return b.has_meta("opening") and b.visible).is_empty(), "and stops showing it")
 
 # --- open everything everywhere
 

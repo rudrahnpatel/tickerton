@@ -338,7 +338,7 @@ func _sheet_row(r: Array, cells: Array, name: String, head: bool, years: Array =
 	var b: Button = made[1]
 	b.disabled = head
 	for st in ["normal", "hover", "pressed", "disabled", "hover_pressed"]:
-		var bx := Kit.box(Kit.BUTTER if open else (Color(Kit.PLUM, 0.06) if st == "hover" else (Color(Kit.PLUM, 0.045) if r[3] else Color.TRANSPARENT)), 8)
+		var bx := Kit.box(Kit.BUTTER if open else (Color(Kit.PLUM, 0.06) if st == "hover" and not Kit.finger() else (Color(Kit.PLUM, 0.045) if r[3] else Color.TRANSPARENT)), 8)
 		b.add_theme_stylebox_override(st, bx)
 	b.accessibility_name = "%s: %s" % [name, ", ".join(cells)]
 	if head:

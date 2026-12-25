@@ -68,8 +68,11 @@ class CloudCard extends PanelContainer:
 		add_theme_stylebox_override("panel", Kit.box(Kit.CARD, 16, 14))
 
 	func _ready() -> void:
-		App.cloud.changed.connect(_fill)
+		App.cloud.changed.connect(_soon)
 		_fill()
+
+	func _soon() -> void:
+		App.when_free(_fill)
 
 	func _fill() -> void:
 		Kit.clear(self)

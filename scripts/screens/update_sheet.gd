@@ -19,8 +19,12 @@ static func open(m: Main) -> void:
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 12)
-	App.updater.changed.connect(_fill)
+	App.updater.changed.connect(_soon)
 	_fill()
+
+
+func _soon() -> void:
+	App.when_free(_fill)
 
 
 func _fill() -> void:
@@ -87,8 +91,11 @@ class Card extends PanelContainer:
 		add_theme_stylebox_override("panel", Kit.box(Kit.CARD, 16, 14))
 
 	func _ready() -> void:
-		App.updater.changed.connect(_fill)
+		App.updater.changed.connect(_soon)
 		_fill()
+
+	func _soon() -> void:
+		App.when_free(_fill)
 
 	func _fill() -> void:
 		Kit.clear(self)

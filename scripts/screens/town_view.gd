@@ -9,6 +9,7 @@ const HALL := -1
 const BANK := -2
 const PLOT := 212.0     ## building plus gap, in art units
 const ROAD := 58.0
+const SLOP := 14.0      ## how far a finger may slide and still be tapping
 const TARMAC := Color("6f6480")
 
 var scroll_x := 0.0
@@ -16,7 +17,9 @@ var headroom := 4.0     ## sky kept clear above the tallest roof
 var _want := -99        ## building to centre once the size is known
 var _speed := 0.0
 var _grab := false
-var _moved := 0.0
+var _from := Vector2.ZERO
+var _strolled := false  ## this touch is a drag, not a tap
+var _held: Plot
 var _scale := 0.8
 var _sky: Control
 var _far: Control
@@ -26,6 +29,8 @@ var _weather: Control
 var _plots := {}
 var _people := []
 var _clouds := []
+var _cloud: Texture2D
+var _dark := false
 var _time := 0.0
 var _mood := 0.0
 
@@ -63,6 +68,8 @@ func _layout() -> void:
 	for c in _street.get_children():
 		c.queue_free()
 	_plots.clear()
+	_held = null
+	_cloud = null
 	var x := 30.0
 	for id in [HALL, BANK] + range(Companies.now.size()):
 		var p := Plot.new()
@@ -81,7 +88,7 @@ func _layout() -> void:
 	for i in 20:
 		var id := _weighted(weights)
 		var home: float = 30.0 + (id + 2.5) * PLOT * _scale
-		_people.append({"x": home + randf_range(-110, 110) * _scale, "home": home, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(14, 30), "i": i, "ph": randf() * TAU, "row": randf_range(0.0, 13.0)})
+		_people.append({"x": home + randf_range(-110, 110) * _scale, "home": home, "dir": 1.0 if randf() < 0.5 else -1.0, "v": randf_range(14, 30), "i": i, "ph": randf() * TAU, "row": randf_range(0.0, 13.0), "tex": null})
 	_people.sort_custom(func(a, b): return a.row < b.row)
 	if _want > -99:
 		focus_on(_want)
@@ -168,12 +175,16 @@ func _gui_input(e: InputEvent) -> void:
 			if e.pressed:
 				_grab = true
 				_want = -99
-				_moved = 0.0
+				_from = e.position
+				_strolled = absf(_speed) > 250.0  # a touch that stops a fast street only stops it
 				_speed = 0.0
+				if not _strolled:
+					_hold(_at(e.position))
 			elif _grab:
 				_grab = false
-				if _moved < 10.0:
-					_tap(e.position)
+				_hold(null)
+				if not _strolled:
+					_tap(_from)
 			accept_event()
 		elif e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_LEFT]:
 			_speed -= 420.0
@@ -181,10 +192,13 @@ func _gui_input(e: InputEvent) -> void:
 			_speed += 420.0
 	elif e is InputEventMouseMotion:
 		if _grab:
-			_moved += absf(e.relative.x)
-			scroll_x = clampf(scroll_x - e.relative.x, 0.0, maxf(world_width() - size.x, 0.0))
-			_speed = -e.velocity.x
-			_place()
+			if not _strolled and e.position.distance_to(_from) > SLOP:  # fingers wobble; only distance counts
+				_strolled = true
+				_hold(null)
+			if _strolled:
+				scroll_x = clampf(scroll_x - e.relative.x, 0.0, maxf(world_width() - size.x, 0.0))
+				_speed = -e.velocity.x
+				_place()
 			accept_event()
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if _at(e.position) != null else Control.CURSOR_DRAG
 	elif e is InputEventPanGesture:
@@ -195,6 +209,14 @@ func _gui_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("ui_right", true):
 		_speed = 700.0
 		accept_event()
+
+
+func _hold(b: Plot) -> void:
+	if is_instance_valid(_held):
+		_held.modulate = Color.WHITE
+	_held = b
+	if b:
+		b.modulate = Color(0.8, 0.77, 0.84)
 
 
 func _at(p: Vector2) -> Plot:
@@ -229,7 +251,10 @@ func _draw_sky() -> void:
 		var a := (1.0 - storm * 1.3)
 		_sky.draw_circle(c, 46.0 + 10.0 * gold + sin(_time * 0.8) * 2.0, Color(1, 0.95, 0.7, 0.28 * a))
 		_sky.draw_circle(c, 29.0 + 5.0 * gold, Color(Kit.SUN, a))
-	var t := _art(Art.cloud(storm > 0.45), 1.0)
+	if _cloud == null or _dark != (storm > 0.45):
+		_dark = storm > 0.45
+		_cloud = _art(Art.cloud(_dark), 1.0)
+	var t := _cloud
 	var many := roundi(lerpf(lerpf(3.0, 1.0, gold), 7.0, storm))
 	for i in many:
 		var cl: Array = _clouds[i]
@@ -295,7 +320,9 @@ func _draw_crowd() -> void:
 		if x < -30.0 or x > size.x + 30.0:
 			continue
 		var bob := absf(sin(_time * p.v * 0.28 + p.ph)) * 2.4 * k
-		var tex := _art(Art.person(p.i), k)
+		if p.tex == null:
+			p.tex = _art(Art.person(p.i), k)
+		var tex: Texture2D = p.tex
 		var r := Rect2(x - 18 * k, y - 62 * k + p.row * 0.45 - bob, 36 * k, 62 * k)
 		if p.dir < 0.0:
 			_crowd.draw_set_transform(Vector2(r.position.x * 2 + r.size.x, 0), 0.0, Vector2(-1, 1))

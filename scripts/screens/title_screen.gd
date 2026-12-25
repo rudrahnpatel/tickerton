@@ -71,7 +71,7 @@ func _show_beat() -> void:
 	c[1].add_child(row)
 	_say.add_child(c[0])
 	if wide:
-		next.grab_focus()
+		next.grab_focus(Kit.finger())
 
 
 func _done() -> void:

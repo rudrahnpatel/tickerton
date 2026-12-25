@@ -81,7 +81,7 @@ The Android, Windows and Linux versions update themselves from this repository's
 Open the folder in [Godot 4.7.2](https://godotengine.org) and press play.
 
 ```
-tools/test.sh                  # every check: rules, all lessons, all games, whole seasons
+tools/test.sh                  # every check: rules, lessons, games, whole seasons, a finger on every button, nothing past the edge
 tools/build.sh                 # release builds of all four into build/
 tools/build.sh Linux Web       # or only some
 tools/mc.py 200                # is the market still fair? plays 200 seasons with simple robots

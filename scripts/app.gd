@@ -45,6 +45,8 @@ var speed := 0            ## 0 paused, 1 normal, 4 fast
 var last_speed := 1
 var skipping := false
 var time_allowed := true  ## screens such as lessons stop the clock
+var touching := 0.0       ## seconds a finger or the mouse button has been down; 0 when it is up
+var _later := []          ## what waits for the finger to lift
 var profile := {}
 var places := {}          ## "town", "nse", "bse", "us" -> [market, book, when the player last did something there]
 var place := "town"
@@ -327,7 +329,37 @@ func order(o: Dictionary) -> String:
 
 # --- clock ---
 
+## Runs `fn` now, or when the finger is up: a button must never be swapped while it is being pressed.
+func when_free(fn: Callable) -> void:
+	if touching <= 0.0:
+		fn.call()
+	elif not _later.has(fn):
+		_later.append(fn)
+
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch or (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT):
+		touching = 0.001 if e.pressed else 0.0
+		if not e.pressed:
+			_catch_up.call_deferred()  # after the button itself has had the release
+
+
+func _catch_up() -> void:
+	if touching > 0.0:
+		return
+	var due := _later
+	_later = []
+	for fn: Callable in due:
+		if fn.is_valid():
+			fn.call()
+
+
 func _process(delta: float) -> void:
+	if touching > 0.0:
+		touching += delta
+		if touching > 6.0:  # the release got lost, as when another app comes to the front
+			touching = 0.0
+			_catch_up()
 	if market is LiveMarket:
 		_poll(delta)
 	_carry_on()
