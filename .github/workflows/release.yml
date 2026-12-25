@@ -1,0 +1,25 @@
+# Publishes the files waiting on the branch "release-files" as a GitHub release, then removes that branch.
+# It only runs when somebody presses "Run workflow" on the Actions page.
+# tools/release.sh puts the files there when it is run with VIA=branch.
+name: Publish release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone -q --depth 1 --branch release-files "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" files \
+            || { echo "::error::Nothing is waiting to be published."; exit 1; }
+          cd files && cat version commit && sha256sum -c SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files; v=$(cat version)
+          gh release create "v$v" tickerton-* --repo "$GITHUB_REPOSITORY" --title "Tickerton $v" --notes-file notes.md --target "$(cat commit)"
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/release-files"

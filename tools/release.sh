@@ -3,6 +3,7 @@
 # release v<version>, which installed copies then offer as an update (scripts/updater.gd).
 #   tools/release.sh 1.2.0 notes.md
 #   DRY=1 tools/release.sh 1.2.0 notes.md     # everything except the commit, the push and the release
+#   VIA=branch tools/release.sh 1.2.0 notes.md   # leave the files for the "Publish release" button on GitHub's Actions page
 # The version is written into the project here. Needs key.properties (see docs/releasing.md), gh, and
 # what tools/build.sh needs. The notes are shown in the game, so write them for players: short "- " points.
 set -euo pipefail
@@ -61,4 +62,11 @@ ls -lh "$out"
 
 git diff --quiet || git commit -qam "Version $v"
 git push -q origin HEAD
+if [ "${VIA:-}" = branch ]; then
+  t=$(mktemp -d); cp "$out"/* "$t"; echo "$v" > "$t/version"; git rev-parse HEAD > "$t/commit"
+  (cd "$t" && sha256sum tickerton-* notes.md > SHA256SUMS && git init -q -b release-files && git add -A \
+    && git -c user.name="$(git -C "$OLDPWD" log -1 --format=%an)" -c user.email="$(git -C "$OLDPWD" log -1 --format=%ae)" commit -qm "Files for $v")
+  git fetch -q "$t" release-files && git push -q -f origin FETCH_HEAD:refs/heads/release-files; rm -rf "$t"
+  echo "Now press Run workflow: https://github.com/$repo/actions/workflows/release.yml"; exit 0
+fi
 gh release create "v$v" "$out"/tickerton-* --repo "$repo" --title "Tickerton $v" --notes-file "$out/notes.md" --target "$(git rev-parse HEAD)"

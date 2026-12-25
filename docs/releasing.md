@@ -24,6 +24,10 @@ It writes the version into the project, builds all four, checks the APK's key an
 pushes, and creates the release `v1.2.0`. With `DRY=1` in front it stops before the commit. The game
 shows your notes to players up to the first `---`, so keep them to a few short `- ` points.
 
+Where `gh` may not create releases, such as in a Claude session, put `VIA=branch` in front instead. The
+finished files then wait on the branch `release-files`, and **Actions, Publish release, Run workflow** on
+GitHub publishes them and removes the branch. Nothing is published until somebody presses that button.
+
 ## The signing key
 
 Android installs an update only if it is signed with the same key as the copy on the phone. The key is
