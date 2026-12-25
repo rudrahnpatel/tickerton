@@ -76,6 +76,7 @@ func _header() -> Control:
 	v.add_child(name)
 	var sub := Kit.label("%s  %s" % [info.ticker, info.trade] if wide or not App.market.is_live() else info.trade, 14, Kit.INK, "semi")
 	for l in [name, sub]:
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		l.clip_text = true
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(sub)

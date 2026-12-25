@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its real screens and checks the rules hold.
-## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live
+## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>
 var main: Main
 var fails := 0
 var checks := 0
@@ -214,7 +214,7 @@ func plain(what: String, india: bool) -> void:
 	checks += 1
 
 func live() -> void:
-	for key in Exchange.IDS:
+	for key in [OS.get_cmdline_user_args()[1]]:
 		var india: bool = key != "us"
 		FakeWorld.join(key, true)
 		ok(App.place == key and App.market.is_live() and App.market.s.companies.size() == Roster.companies(key).size(), key + " opened")
@@ -228,6 +228,8 @@ func live() -> void:
 			for id in 2:
 				main.show_screen("company", {"id": id})
 				await frames(2)
+				var head: Array = main.current.find_children("*", "Label", true, false).filter(func(l): return l.text == Companies.now[id].name)
+				ok(head.size() > 0 and head[0].size.x > 60.0 and head[0].size.y > 14.0, "%s name of %d is visible" % [key, id])
 				ok(main.current._price.get_global_rect().end.x <= main.current.get_global_rect().end.x + 1.0, "%s price of %d fits the screen" % [key, id])
 			for n in ["town", "portfolio", "academy", "practice", "duel", "guess", "runner"]:
 				main.show_screen(n)
@@ -274,7 +276,7 @@ func live() -> void:
 		App.save_game()
 		App.load_game()
 		ok(App.place == key and is_equal_approx(App.book.worth(), worth), key + " survives a restart")
-	ok(App.places.size() == 4, "town and three live accounts side by side")
+	ok(App.places.size() == 2, "town and live account side by side")
 	ok(App.enter("town") and App.market.s.companies.size() == 12 and Companies.now == Companies.LIST, "back to the town")
 	main.show_screen("town")
 	App.advance()
