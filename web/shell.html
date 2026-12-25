@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tickerton</title>
+<meta name="claude:search" content="A game for learning to invest. You walk a cartoon high street where every building is a listed company, read its accounts, buy and sell shares with pretend money, and get graded on your reasons as well as your results. Includes seventeen short lessons on shares, financial statements, valuation and charts, and four practice mini-games. Also: stock market simulator, investing tutor, trading game, fundamental analysis.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #63c0e0; touch-action: none; }
+canvas { display: block; outline: none; }
+#wait { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; background: #63c0e0; color: #2d1639; font: 600 17px/1.4 system-ui, sans-serif; text-align: center; }
+#wait img { width: 132px; height: 132px; }
+#wait h1 { margin: 0; font-size: 34px; line-height: 1.05; }
+#wait p { margin: 0; min-height: 1.4em; max-width: 34ch; }
+#bar { width: min(260px, 70vw); height: 14px; border-radius: 7px; background: #ffffff80; overflow: hidden; }
+#bar i { display: block; height: 100%; width: 0; background: #3f2350; border-radius: 7px; }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas" tabindex="0">Tickerton needs a browser that can draw on a canvas.</canvas>
+<div id="wait" role="status">
+	<img alt="" src="data:image/png;base64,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">
+	<h1>Tickerton</h1>
+	<div id="bar"><i></i></div>
+	<p id="note">Opening the shops…</p>
+</div>
+<script>
+// The engine ships gzipped (10 MB instead of 40). Unpack it while it downloads, and fall
+// back to the plain file when there is no .gz beside it, as in an export from the editor.
+{
+	const plain = window.fetch.bind(window);
+	window.fetch = async (what, options) => {
+		const url = typeof what === 'string' ? what : what.url;
+		if (!/\.wasm$/.test(url) || !window.DecompressionStream) return plain(what, options);
+		const packed = await plain(url + '.gz').catch(() => null);
+		if (!packed || !packed.ok) return plain(what, options);
+		const reader = packed.body.getReader();
+		const first = await reader.read();
+		const raw = new ReadableStream({
+			start(c) { if (first.value) c.enqueue(first.value); },
+			async pull(c) { const { done, value } = await reader.read(); if (done) c.close(); else c.enqueue(value); },
+		});
+		// Some hosts already unpack .gz files on the way, so look at the first two bytes.
+		const zipped = first.value && first.value[0] === 0x1f && first.value[1] === 0x8b;
+		return new Response(zipped ? raw.pipeThrough(new DecompressionStream('gzip')) : raw, { headers: { 'Content-Type': 'application/wasm' } });
+	};
+}
+</script>
+<script src="$GODOT_URL"></script>
+<script>
+{
+	const wait = document.getElementById('wait');
+	const note = document.getElementById('note');
+	const fill = document.querySelector('#bar i');
+	const fail = (why) => { note.textContent = why; document.getElementById('bar').remove(); console.error(why); };
+	const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
+	if (missing.length) {
+		fail('This browser is missing something the game needs: ' + missing.join(', '));
+	} else {
+		new Engine($GODOT_CONFIG).startGame({
+			onProgress(now, total) { if (total > 0) fill.style.width = Math.min(100, now / total * 100) + '%'; },
+		}).then(() => wait.remove(), (e) => fail('The game could not start. ' + (e && e.message || e)));
+	}
+}
+</script>
+</body>
+</html>

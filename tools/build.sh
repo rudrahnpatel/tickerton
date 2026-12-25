@@ -13,6 +13,8 @@ for p in "$@"; do
   mkdir -p "build/$(dirname "${OUT[$p]}")"
   ( timeout 280 "$G" --headless --export-release "$p" "build/${OUT[$p]}" > "build/$p.log" 2>&1; echo "exit $?" >> "build/$p.log" ) &
 done; wait
+# The web engine is 40 MB raw. web/shell.html unpacks the .gz in the browser.
+[ -f build/web/index.wasm ] && gzip -9 -n -f build/web/index.wasm
 for p in "$@"; do
   if grep -q "^exit 0" "build/$p.log" && ! grep -qE "^ERROR|SCRIPT ERROR" "build/$p.log" && [ -s "build/${OUT[$p]}" ]; then
     echo "ok      $p  $(du -h "build/${OUT[$p]}" | cut -f1)"

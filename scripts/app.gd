@@ -103,9 +103,13 @@ func advance() -> void:
 		save_game()
 		if not market.is_over():
 			reported.emit(market.quarter())
+	elif market.day() % 5 == 0 and speed > 0 and not skipping:
+		save_game()  # a browser tab can vanish without telling us
 
 
 func set_speed(v: int) -> void:
+	if speed > 0 and v == 0:
+		save_game()
 	speed = v
 	skipping = false
 	_acc = 0.0
