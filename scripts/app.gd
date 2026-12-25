@@ -1,0 +1,266 @@
+extends Node
+## Autoload "App": the running season, the player's profile, the clock and saving.
+
+signal ticked                         ## a market day passed
+signal changed                        ## money, holdings or profile changed
+signal toast(text: String, kind: String)
+signal go(screen: String, args: Dictionary)
+signal reported(q: int)
+signal season_ended
+
+const SAVE_PATH := "user://tickerton.save"
+const SAVE_VERSION := 1
+const DAY_SECONDS := 0.5
+const RANKS := [[0, "Newcomer"], [120, "Window shopper"], [320, "Shareholder"], [650, "Report reader"], [1100, "Analyst"], [1800, "Fund manager"], [2800, "Tickerton legend"]]
+
+## First incomplete ones are shown in town as things to try. "to" is where the button leads.
+const QUESTS := [
+	{"id": "look", "title": "Go window shopping", "body": "Visit three companies. Tap a building or its row in the list.", "xp": 20, "to": "town"},
+	{"id": "lesson", "title": "Take your first lesson", "body": "Bo and Bea explain what a share really is.", "xp": 20, "to": "academy"},
+	{"id": "buy", "title": "Become an owner", "body": "Buy your first share, and tell the game why.", "xp": 30, "to": "town"},
+	{"id": "report", "title": "Live through a report day", "body": "Press play and wait for the companies to publish results.", "xp": 30, "to": "town"},
+	{"id": "cash", "title": "Follow the cash", "body": "Open a company's Reports and read its cash flow statement.", "xp": 30, "to": "town"},
+	{"id": "duel", "title": "Win five Deed Duels in a row", "body": "Two companies, one better buy. In Practice.", "xp": 40, "to": "practice"},
+	{"id": "spread", "title": "Don't bet the house", "body": "Own four different companies at the same time.", "xp": 40, "to": "town"},
+	{"id": "worth", "title": "Set your own price", "body": "Use a company's Worth tab to work out what you would pay.", "xp": 40, "to": "town"},
+	{"id": "stop", "title": "Plan your exit", "body": "Buy something with a stop-loss attached.", "xp": 30, "to": "town"},
+	{"id": "dividend", "title": "Get paid to wait", "body": "Hold a company that pays a dividend on report day.", "xp": 30, "to": "town"},
+	{"id": "flags", "title": "Find five red flags", "body": "Spot what is wrong in five sets of accounts. In Practice.", "xp": 40, "to": "practice"},
+	{"id": "season", "title": "Finish a season", "body": "Play three years and read your report card.", "xp": 80, "to": "town"},
+	{"id": "beat", "title": "Beat the town fund", "body": "End a season ahead of the fund that owns a bit of everything.", "xp": 120, "to": "town"},
+]
+
+var market: Market
+var book: Portfolio
+var speed := 0            ## 0 paused, 1 normal, 4 fast
+var last_speed := 1
+var skipping := false
+var time_allowed := true  ## screens such as lessons stop the clock
+var profile := {}
+var _acc := 0.0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	profile = _fresh_profile()
+	load_game()
+	apply_settings()
+
+
+func _fresh_profile() -> Dictionary:
+	return {"xp": 0, "lessons": {}, "quests": {}, "best": {}, "seasons": [], "seen": {}, "looked": [], "intro": false,
+		"settings": {"sound": true, "color_blind": false, "calm": false}}
+
+
+func apply_settings() -> void:
+	Sfx.on = profile.settings.sound
+	Kit.color_blind = profile.settings.color_blind
+
+
+func new_season(seed_value: int = 0) -> void:
+	if seed_value == 0:
+		seed_value = randi_range(1, 0x7fffffff)
+	set_season(Market.start(seed_value, profile.seasons.size() + 1), null)
+	profile.looked = []
+	save_game()
+
+
+func set_season(m: Market, state) -> void:
+	market = m
+	book = Portfolio.open(m) if state == null else Portfolio.restore(m, state)
+	market.news_posted.connect(_on_news)
+	market.report_day.connect(_on_report)
+	market.season_over.connect(func(): season_ended.emit())
+	book.order_filled.connect(func(t, good): toast.emit(t, "good" if good else "bad"))
+	speed = 0
+	skipping = false
+
+
+# --- clock ---
+
+func _process(delta: float) -> void:
+	if market == null or speed == 0 or not time_allowed or market.is_over():
+		return
+	_acc += delta * (40.0 if skipping else float(speed))
+	var steps := 0
+	while _acc >= DAY_SECONDS and speed > 0 and steps < 8:
+		_acc -= DAY_SECONDS
+		steps += 1
+		advance()
+	if steps > 0:
+		ticked.emit()
+	if steps == 8:
+		_acc = 0.0
+
+
+func advance() -> void:
+	market.step_day()
+	book.end_of_day()
+	if market.day() % Biz.DAYS_Q == 0:
+		if book.s.dividends > 0.0:
+			quest("dividend")
+		quest("report")
+		save_game()
+		if not market.is_over():
+			reported.emit(market.quarter())
+
+
+func set_speed(v: int) -> void:
+	speed = v
+	skipping = false
+	_acc = 0.0
+	if v > 0:
+		last_speed = v
+	changed.emit()
+
+
+func toggle_play() -> void:
+	set_speed(0 if speed > 0 else last_speed)
+
+
+func skip_to_report() -> void:
+	set_speed(1)
+	skipping = true
+	changed.emit()
+
+
+func _on_report(_q: int) -> void:
+	speed = 0
+	skipping = false
+
+
+func _on_news(n: Dictionary) -> void:
+	if n.kind == "macro" or book.shares(n.id) > 0:
+		toast.emit(n.title, "news")
+		if skipping:
+			set_speed(0)  # fast-forward stops for news that concerns you
+
+
+# --- player actions ---
+
+func buy(id: int, n: int, reason: String, checks: Array, stop: float, goal: float) -> bool:
+	if not book.buy(id, n, reason, checks, stop, goal):
+		return false
+	Sfx.play("buy")
+	quest("buy")
+	if stop > 0.0:
+		quest("stop")
+	if book.s.holdings.keys().filter(func(k): return k >= 0).size() >= 4:
+		quest("spread")
+	changed.emit()
+	save_game()
+	return true
+
+
+func sell(id: int, n: int) -> bool:
+	if not book.sell(id, n):
+		return false
+	Sfx.play("sell")
+	changed.emit()
+	save_game()
+	return true
+
+
+func looked_at(id: int) -> void:
+	if not profile.looked.has(id):
+		profile.looked.append(id)
+		if profile.looked.size() >= 3:
+			quest("look")
+
+
+func quest(id: String) -> void:
+	if profile.quests.has(id):
+		return
+	for q in QUESTS:
+		if q.id == id:
+			profile.quests[id] = true
+			toast.emit("Done: %s. +%d XP" % [q.title, q.xp], "quest")
+			add_xp(q.xp)
+			changed.emit()
+			return
+
+
+func open_quests() -> Array:
+	return QUESTS.filter(func(q): return not profile.quests.has(q.id))
+
+
+func add_xp(n: int) -> void:
+	var before := rank()
+	profile.xp += n
+	if rank() != before:
+		Sfx.play("win")
+		toast.emit("New rank: %s" % rank(), "quest")
+	changed.emit()
+
+
+func rank() -> String:
+	var r := ""
+	for x in RANKS:
+		if profile.xp >= x[0]:
+			r = x[1]
+	return r
+
+
+## [xp into this rank, xp this rank needs]; needs is 0 at the top.
+func rank_progress() -> Array:
+	for i in range(RANKS.size() - 1, -1, -1):
+		if profile.xp >= RANKS[i][0]:
+			if i == RANKS.size() - 1:
+				return [1, 0]
+			return [profile.xp - RANKS[i][0], RANKS[i + 1][0] - RANKS[i][0]]
+	return [0, 1]
+
+
+func best(game: String, score: int) -> bool:
+	if score > profile.best.get(game, 0):
+		profile.best[game] = score
+		save_game()
+		return true
+	return false
+
+
+# --- saving ---
+
+func save_game() -> void:
+	var data := {"version": SAVE_VERSION, "profile": profile}
+	if market != null:
+		data.market = market.s
+		data.rng = market.rng.state
+		data.book = book.s
+	var tmp := SAVE_PATH + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		push_warning("Could not save: %s" % error_string(FileAccess.get_open_error()))
+		return
+	f.store_var(data)
+	f.close()
+	DirAccess.rename_absolute(tmp, SAVE_PATH)
+
+
+func load_game() -> void:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var data = f.get_var()
+	if not (data is Dictionary) or data.get("version", 0) != SAVE_VERSION:
+		return
+	profile.merge(data.profile, true)
+	if data.has("market"):
+		set_season(Market.restore(data.market, data.rng), data.book)
+
+
+func erase_everything() -> void:
+	profile = _fresh_profile()
+	market = null
+	book = null
+	DirAccess.remove_absolute(SAVE_PATH)
+	apply_settings()
+
+
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_GO_BACK_REQUEST]:
+		save_game()
+	if what == NOTIFICATION_APPLICATION_PAUSED and speed > 0:
+		set_speed(0)

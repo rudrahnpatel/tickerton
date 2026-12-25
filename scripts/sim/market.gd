@@ -15,6 +15,7 @@ const SEASON_DAYS := SEASON_Q * Biz.DAYS_Q
 const PRE_DAYS := Biz.DAYS_Y  ## a year of prices already on the chart at day 0
 const FUND := -1
 const PULL := 0.0028
+const RUN_UP := 8          ## days a market-wide move builds before it makes the news
 
 var s := {}  ## everything that gets saved
 var rng := RandomNumberGenerator.new()
@@ -25,7 +26,7 @@ static func start(seed_value: int, season: int) -> Market:
 	m.rng.seed = seed_value
 	m.s = {
 		"seed": seed_value, "season": season, "year0": 2030 + (season - 1) * 3,
-		"day": 0, "mood": 0.0, "news": [], "next_macro": m.rng.randi_range(35, 70), "next_news": 4,
+		"day": 0, "mood": 0.0, "wave": {}, "news": [], "next_macro": m.rng.randi_range(35, 70), "next_news": 4,
 		"companies": [], "fund": PackedFloat32Array(), "moods": PackedFloat32Array(),
 	}
 	var types := Companies.deal(m.rng)
@@ -77,6 +78,12 @@ func _write_past() -> void:
 		if c.type == "cooked":
 			# Priced as if the reported profit were real.
 			gap0 = log(maxf(20.0 * Biz.year(c).ni, c.values[4]) / c.values[4])
+		elif c.type == "turnaround" and c.twist:
+			# Nobody knows yet that the comeback will stall, so it is priced on hope.
+			var real: Array = c.margin
+			c.margin = c.hoped_margin
+			gap0 += clampf(log(_value(c) / c.values[4]), 0.0, 1.3)
+			c.margin = real
 		c.gap0 = gap0
 		c.anchor = 0.0
 		c.hold_until = 0
@@ -127,9 +134,11 @@ func _nice_price() -> float:
 	return exp(rng.randf_range(log(9.0), log(140.0)))
 
 
-func _candle(c: Dictionary, close: float) -> void:
+## `news` days open most of the way to the new price: results come out overnight,
+## so a stop-loss can fill well below its level.
+func _candle(c: Dictionary, close: float, news: bool = false) -> void:
 	var prev: float = c.c[-1] if c.c.size() > 0 else close
-	var op: float = prev * exp(rng.randfn(0.0, c.noise * 0.25))
+	var op: float = prev * pow(close / prev, 0.85 if news else 0.0) * exp(rng.randfn(0.0, c.noise * 0.25))
 	var wick: float = c.noise * 0.6
 	c.o.append(op)
 	c.c.append(close)
@@ -206,7 +215,7 @@ func step_day() -> void:
 	for c in s.companies:
 		var before: float = c.c[-1]
 		var now: float = 0.01 if c.bust else exp(c.vlog + c.gap + c.buzz + c.beta * s.mood) / c.shares
-		_candle(c, maxf(now, 0.01))
+		_candle(c, maxf(now, 0.01), reporting)
 		c.tr *= (c.c[-1] + (c.last_div if reporting else 0.0)) / before
 	var sum := 0.0
 	for c in s.companies:
@@ -263,10 +272,17 @@ func _report(c: Dictionary) -> void:
 
 func _maybe_news() -> void:
 	var d: int = s.day
+	# Market-wide moves start before anyone writes about them. By the time the
+	# headline appears most of the move is over, so chasing it earns nothing.
+	if d == s.next_macro - RUN_UP:
+		var i := rng.randi() % NewsItems.MACRO.size()
+		s.wave = {"i": i, "size": NewsItems.MACRO[i].s * rng.randf_range(0.8, 1.2)}
+	if not s.wave.is_empty():
+		s.mood = clampf(s.mood + s.wave.size * (0.09 if d < s.next_macro else 0.28), -0.45, 0.35)
 	if d >= s.next_macro:
+		var m: Dictionary = NewsItems.MACRO[s.wave.i]
+		s.wave = {}
 		s.next_macro = d + rng.randi_range(55, 110)
-		var m: Dictionary = NewsItems.MACRO[rng.randi() % NewsItems.MACRO.size()]
-		s.mood = clampf(s.mood + m.s * rng.randf_range(0.8, 1.2), -0.45, 0.35)
 		_post("macro", -1, m.t, m.b, "macro")
 	if d >= s.next_news and d % Biz.DAYS_Q != 0:
 		s.next_news = d + rng.randi_range(6, 16)

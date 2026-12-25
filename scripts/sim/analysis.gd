@@ -103,13 +103,13 @@ static func debate(m: Dictionary, street_pe: float) -> Dictionary:
 
 ## Reasons a player can give for buying, each with facts to check it against.
 const REASONS := {
-	"cheap": {"name": "It looks cheap", "icon": "tag"},
-	"growth": {"name": "It's growing fast", "icon": "plant"},
-	"quality": {"name": "It's a strong business", "icon": "shield-check"},
-	"income": {"name": "I want the dividend", "icon": "coins"},
-	"trend": {"name": "The price is trending up", "icon": "trend-up"},
-	"news": {"name": "The market overreacted", "icon": "newspaper"},
-	"hunch": {"name": "Just a hunch", "icon": "dice-five"},
+	"cheap": {"name": "It looks cheap", "short": "Cheap", "icon": "tag"},
+	"growth": {"name": "It's growing fast", "short": "Growing fast", "icon": "plant"},
+	"quality": {"name": "It's a strong business", "short": "Strong business", "icon": "shield-check"},
+	"income": {"name": "I want the dividend", "short": "The dividend", "icon": "coins"},
+	"trend": {"name": "The price is trending up", "short": "Price trend", "icon": "trend-up"},
+	"news": {"name": "The market overreacted", "short": "Overreaction", "icon": "newspaper"},
+	"hunch": {"name": "Just a hunch", "short": "Just a hunch", "icon": "dice-five"},
 }
 
 

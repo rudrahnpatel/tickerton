@@ -20,6 +20,10 @@ config/icon="res://assets/icon/icon.png"
 
 buses/default_bus_layout=""
 
+[autoload]
+
+App="*res://scripts/app.gd"
+
 [display]
 
 window/size/viewport_width=400

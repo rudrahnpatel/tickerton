@@ -124,7 +124,8 @@ static func create(rng: RandomNumberGenerator, type: String, sales: float, until
 	# and the odd hype stock really does grow into its price.
 	c.twist = (type == "turnaround" and rng.randf() < 0.28) or (type == "hype" and rng.randf() < 0.2)
 	if c.twist and type == "turnaround":
-		c.margin = c.margin.slice(0, 3) + [[10, 0.03], [40, 0.05]]
+		c.hoped_margin = c.margin
+		c.margin = c.margin.slice(0, 3) + [[10, 0.055], [40, 0.06]]
 	elif c.twist:
 		c.margin = c.margin.slice(0, 2) + [[12, 0.09], [40, 0.24]]
 		c.growth = c.growth.slice(0, 2) + [[12, 0.34], [40, 0.05]]
