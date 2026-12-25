@@ -80,6 +80,9 @@ func tick() -> void:
 	_view.update_prices()
 	if App.market.quarter() != _quarter:
 		_quarter = App.market.quarter()
+		if _rows.size() != App.market.s.companies.size() + 1:
+			main.show_screen("town")  # another company has moved in
+			return
 		_view.update_buildings()
 		_fill_list()
 	else:

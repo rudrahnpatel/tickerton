@@ -430,11 +430,13 @@ func _chart_tab() -> void:
 	t[1].add_child(Kit.bullet("trend-up" if p >= a50 else "trend-down", Kit.tone(p - a50), "The price is %s its 50-day average, so the medium-term trend is %s." % ["above" if p >= a50 else "below", "up" if p >= a50 else "down"]))
 	var lo := INF
 	var hi := 0.0
-	for i in range(c.c.size() - 120, c.c.size()):
+	var span := mini(120, c.c.size())  # some shares come with only a few weeks of prices
+	var known := "Six-month" if span == 120 else "%d-day" % span
+	for i in range(c.c.size() - span, c.c.size()):
 		lo = minf(lo, c.l[i])
 		hi = maxf(hi, c.h[i])
-	t[1].add_child(Kit.bullet("arrow-down", Kit.INK_SOFT, "Six-month low %s. Buyers turned up around there before (support)." % Fmt.price(lo)))
-	t[1].add_child(Kit.bullet("arrow-up", Kit.INK_SOFT, "Six-month high %s. Sellers turned up around there before (resistance)." % Fmt.price(hi)))
+	t[1].add_child(Kit.bullet("arrow-down", Kit.INK_SOFT, "%s low %s. Buyers turned up around there before (support)." % [known, Fmt.price(lo)]))
+	t[1].add_child(Kit.bullet("arrow-up", Kit.INK_SOFT, "%s high %s. Sellers turned up around there before (resistance)." % [known, Fmt.price(hi)]))
 	t[1].add_child(Kit.label("A chart shows what people did with the shares. It says nothing about whether the business is any good.", 15, Kit.INK_SOFT, "body", true))
 	_body.add_child(t[0])
 

@@ -76,7 +76,7 @@ class Joining extends VBoxContainer:
 
 	func _step(done: int, total: int) -> void:
 		Kit.clear(self)
-		add_child(Kit.speech("bull", "happy", "Fetching real prices and the latest yearly accounts."))
+		add_child(Kit.speech("bull", "happy", "Fetching real prices and the latest yearly accounts. The price service likes to be asked slowly, so this takes about a minute the first time."))
 		add_child(AcademyScreen.Progress.make(done / float(total), Kit.PLUM_LIGHT, Kit.CARD, 14))
 		add_child(Kit.label("%d of %d" % [done, total], 15, Kit.INK_SOFT, "num"))
 

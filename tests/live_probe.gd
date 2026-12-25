@@ -68,6 +68,32 @@ func _init() -> void:
 	near("a 2-for-1 split is not dilution", ys[1].shares / ys[0].shares - 1.0, 0.005, 0.001)
 	ok("junk is refused", Feed.read_quote({"chart": {"result": null}}).is_empty() and Feed.read_quote(null).is_empty() and Feed.read_accounts([]).is_empty())
 
+	# as the real service answers: no close on the running day, and sales under another name
+	var raw := answer([[100.0, 102.0, 98.0, 100.0], [101.0, 103.0, 99.0, 102.5]], 19800, 555, (DAY0 + 1) * 86400 + 36000, "INR")
+	raw.chart.result[0].indicators.quote[0].close[1] = null
+	var rq := Feed.read_quote(raw)
+	ok("running day without a close uses the price", rq.c.size() == 2 and rq.c[1] == 102.5 and rq.o[1] == 101.0)
+	raw.chart.result[0].timestamp.resize(1)
+	rq = Feed.read_quote(raw)
+	ok("traded today without a bar", rq.dates.size() == 2 and rq.c[1] == 102.5)
+	var other := books("INR")
+	other.timeseries.result = other.timeseries.result.filter(func(r): return r.meta.type[0] != "annualTotalRevenue")
+	near("sales from cost and gross profit", Feed.read_accounts(other)[1].sales, 1000.0)
+	var f := Feed.new()
+	var job := ["X", "quote", "", true, 1]
+	f._done(job, HTTPRequest.RESULT_SUCCESS, 429, PackedByteArray())
+	var first := f.wait_until - Time.get_unix_time_from_system()
+	f._queue.clear()
+	f._done(job, HTTPRequest.RESULT_SUCCESS, 429, PackedByteArray())
+	ok("asks again, later each time", f._queue.size() == 1 and first > 1.0 and f.wait_until - Time.get_unix_time_from_system() > first * 1.5)
+	var gave_up := [0]
+	f.failed.connect(func(_a, _b, _c): gave_up[0] += 1)
+	f._queue.clear()
+	job[4] = Feed.TRIES
+	f._done(job, HTTPRequest.RESULT_SUCCESS, 429, PackedByteArray())
+	ok("gives up in the end", gave_up[0] == 1 and f._queue.is_empty())
+	f.free()
+
 	for key in ["nse", "bse", "us"]:
 		var off := 19800 if key != "us" else -18000
 		var op := 555 if key != "us" else 570
@@ -86,6 +112,14 @@ func _init() -> void:
 		ok(key + " open at noon", m.is_open(noon))
 		ok(key + " shut at night", not m.is_open(at.call(29, 1200)))
 		ok(key + " shut on stale prices", not m.is_open(noon + 3600))
+		var few_books := b.duplicate()
+		var gone: String = Roster.companies(key)[2].symbol
+		few_books.erase(gone)
+		var w1 := world(key, bars, noon - 60)
+		var part := LiveMarket.begin(key, w1, few_books, noon)
+		ok(key + " opens with one missing", part.missing().size() == 1)
+		ok(key + " it moves in later", not part.offer(gone, "quote", w1[gone], noon) and part.offer(gone, "years", b[gone], noon) and part.missing().is_empty() and part.s.companies[-1].id == part.s.roster.size() - 1)
+		Companies.now = m.s.roster
 		var a := Analysis.measure(m.s.companies[0], m.price(0))
 		near(key + " P/E", a.pe, 100.0 / (120.0 / 20.1))
 		near(key + " growth", a.growth, 0.25)
@@ -123,7 +157,7 @@ func _init() -> void:
 		var size_was: int = m.s.companies[1].c.size()
 		var few := bars.slice(-3)
 		few[-1] = [110.0, 115.0, 108.0, 114.0]
-		var tail := Feed.read_quote(answer(few, off, op, next, "X"))
+		var tail := Feed.read_quote(answer(few, off, op, at.call(2, 720), "X"))
 		for i in 3:
 			tail.dates[i] += bars.size() - 3
 		m.take_quote(m.s.roster[1].symbol, tail, next, false)

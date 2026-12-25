@@ -214,7 +214,7 @@ func true_price(id: int) -> float:
 
 func average(id: int, days: int, back: int = 0) -> float:
 	var a: PackedFloat32Array = s.fund if id == FUND else s.companies[id].c
-	var end := a.size() - back
+	var end := maxi(a.size() - back, 1)
 	var sum := 0.0
 	for i in range(maxi(end - days, 0), end):
 		sum += a[i]

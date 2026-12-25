@@ -15,11 +15,7 @@ static func begin(exchange: String, quotes: Dictionary, books: Dictionary, now: 
 		"fund_symbol": fund.symbol, "fund": PackedFloat32Array(), "opened": 0}
 	for x in Roster.companies(exchange):
 		if quotes.has(x.symbol) and books.has(x.symbol) and fits(quotes[x.symbol], books[x.symbol]):
-			var c := {"id": m.s.roster.size(), "lock": 0, "band": 0.0, "bust": false, "exposed": false, "type": "real", "tr": 1.0, "years": []}
-			m.s.roster.append(x)
-			m.s.companies.append(c)
-			m.take_accounts(x.symbol, books[x.symbol])
-			m.take_quote(x.symbol, quotes[x.symbol], now)
+			m._move_in(x, quotes[x.symbol], books[x.symbol], now)
 	m.take_quote(fund.symbol, quotes[fund.symbol], now)
 	m.s.checked = floori(m.local_now(now) / 86400.0)
 	m.s.opened = m.s.fund_bars.dates[-1]
@@ -98,6 +94,33 @@ func take_accounts(symbol: String, years: Array) -> void:
 	if c.years.is_empty() or years.hash() != c.years.hash():
 		c.years = years
 		s.version += 1
+
+
+## Companies that belong on this street but have not been fetched yet.
+func missing() -> Array:
+	var have := symbols()
+	return Roster.companies(s.exchange).filter(func(x): return not have.has(x.symbol))
+
+
+## Half of what a missing company needs. Once both halves are in, it moves in.
+func offer(symbol: String, what: String, data: Variant, now: int) -> bool:
+	var late: Dictionary = s.get_or_add("late", {}).get_or_add(symbol, {})
+	late[what] = data
+	if not (late.has("quote") and late.has("years") and fits(late.quote, late.years)):
+		return false
+	for x in missing():
+		if x.symbol == symbol:
+			_move_in(x, late.quote, late.years, now)
+			s.late.erase(symbol)
+			return true
+	return false
+
+
+func _move_in(x: Dictionary, q: Dictionary, years: Array, now: int) -> void:
+	s.companies.append({"id": s.roster.size(), "lock": 0, "band": 0.0, "bust": false, "exposed": false, "type": "real", "tr": 1.0, "years": []})
+	s.roster.append(x)
+	take_accounts(x.symbol, years)
+	take_quote(x.symbol, q, now)
 
 
 ## The sky follows how far the real index has moved in a month.
@@ -187,7 +210,7 @@ func date_text() -> String:
 func status(now: int, trouble: String) -> Array:
 	var old := (now - newest()) / 60
 	if trouble != "":
-		return ["No connection", "prices from %s" % when(newest())]
+		return ["No new prices", "last at %s" % when(newest())]
 	if is_open(now):
 		return ["Open", "prices just in" if old < 2 else "prices %d min old" % old]
 	var minute := posmod(local_now(now), 86400) / 60

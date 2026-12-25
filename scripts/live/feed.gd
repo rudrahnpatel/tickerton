@@ -1,6 +1,7 @@
 class_name Feed
 extends Node
-## Fetches real prices and real accounts from Yahoo Finance's public pages, a few at a time.
+## Fetches real prices and real accounts from Yahoo Finance's public pages, one at a time.
+## When the service says it is asked too often, we wait longer after each refusal.
 ## Nothing about the player is sent: only the symbol being looked up.
 
 signal quote(symbol: String, q: Dictionary, whole: bool)  ## whole: two years, not just the latest days
@@ -8,14 +9,15 @@ signal accounts(symbol: String, years: Array)
 signal failed(symbol: String, kind: String, why: String)
 
 const HOST := "https://query1.finance.yahoo.com"
-const LINES := ["TotalRevenue", "CostOfRevenue", "GrossProfit", "OperatingIncome", "EBIT", "InterestExpense", "TaxProvision",
+const LINES := ["TotalRevenue", "OperatingRevenue", "CostOfRevenue", "GrossProfit", "OperatingIncome", "EBIT", "InterestExpense", "TaxProvision",
 	"NetIncomeCommonStockholders", "ReconciledDepreciation", "CashCashEquivalentsAndShortTermInvestments", "CashAndCashEquivalents",
 	"AccountsReceivable", "Receivables", "Inventory", "NetPPE", "TotalAssets", "AccountsPayable", "TotalDebt", "StockholdersEquity",
 	"OrdinarySharesNumber", "OperatingCashFlow", "CapitalExpenditure", "ChangeInReceivables", "ChangeInInventory", "ChangeInPayable",
 	"CashDividendsPaid", "IssuanceOfCapitalStock", "RepurchaseOfCapitalStock", "NetIssuancePaymentsOfDebt", "ChangesInCash"]
-const LANES := 3
+const GAP := 0.6           ## seconds between requests, which go out one at a time
+const TRIES := 5
 
-var wait_until := 0        ## after a refusal, no requests before this time
+var wait_until := 0.0      ## after a refusal, no requests before this time
 var _strikes := 0
 var _queue := []
 var _busy := 0
@@ -39,11 +41,11 @@ func _push(symbol: String, kind: String, url: String, whole: bool) -> void:
 	for x in _queue:
 		if x[0] == symbol and x[1] == kind:
 			return
-	_queue.append([symbol, kind, url, whole])
+	_queue.append([symbol, kind, url, whole, 1])
 
 
 func _process(_delta: float) -> void:
-	while _busy < LANES and not _queue.is_empty() and Time.get_unix_time_from_system() >= wait_until:
+	if _busy == 0 and not _queue.is_empty() and Time.get_unix_time_from_system() >= wait_until:
 		_send(_queue.pop_front())
 
 
@@ -52,6 +54,7 @@ func _send(job: Array) -> void:
 	r.timeout = 15.0
 	add_child(r)
 	_busy += 1
+	wait_until = Time.get_unix_time_from_system() + GAP
 	r.request_completed.connect(func(result: int, code: int, _h, body: PackedByteArray):
 		_busy -= 1
 		r.queue_free()
@@ -67,9 +70,12 @@ func _done(job: Array, result: int, code: int, body: PackedByteArray) -> void:
 		failed.emit(job[0], job[1], "No connection to the price service.")
 		return
 	if code != 200:
-		if code in [401, 403, 429] or code >= 500:
-			_strikes += 1
-			wait_until = int(Time.get_unix_time_from_system()) + mini(30 * int(pow(2, _strikes - 1)), 900)
+		_strikes += 1
+		wait_until = Time.get_unix_time_from_system() + minf(1.5 * pow(2.0, _strikes - 1), 600.0)
+		if (code == 429 or code >= 500) and job[4] < TRIES:
+			job[4] += 1
+			_queue.append(job)
+			return
 		failed.emit(job[0], job[1], "The price service asked us to slow down." if code == 429 else "The price service answered with error %d." % code)
 		return
 	_strikes = 0
@@ -118,11 +124,13 @@ static func read_quote(data: Variant) -> Dictionary:
 	if hours is Dictionary:
 		q.start = int(hours.get("start", 0))
 		q.end = int(hours.get("end", 0))
+	var today := local_date(q.time, off)
 	for i in stamps.size():
 		var v := []
+		var running: bool = stamps[i] is float and local_date(int(stamps[i]), off) == today  # may still lack its close
 		for k in ["open", "high", "low", "close"]:
 			var x = _dig(bars, [k, i])
-			v.append(float(x) if x is float and x > 0.0 else 0.0)
+			v.append(float(x) if x is float and x > 0.0 else (q.price if running else 0.0))
 		if v.has(0.0) or not stamps[i] is float:
 			continue  # days without trading come back empty
 		var d := local_date(int(stamps[i]), off)
@@ -134,9 +142,13 @@ static func read_quote(data: Variant) -> Dictionary:
 		q.h.append(maxf(maxf(v[1], v[0]), v[3]))
 		q.l.append(minf(minf(v[2], v[0]), v[3]))
 		q.c.append(v[3])
-	if q.dates.is_empty():
+	if q.dates.is_empty() or q.price <= 0.0:
 		return {}
-	if local_date(q.time, off) == q.dates[-1]:
+	if today > q.dates[-1]:  # traded today, but the day has no bar yet
+		q.dates.append(today)
+		for k in ["o", "h", "l", "c"]:
+			q[k].append(q.price)
+	if today == q.dates[-1]:
 		q.c[-1] = q.price
 		q.h[-1] = maxf(q.h[-1], q.price)
 		q.l[-1] = minf(q.l[-1], q.price)
@@ -200,12 +212,13 @@ static func _first(v: Dictionary, names: Array, other: float = 0.0) -> float:
 
 
 static func _year(v: Dictionary, date: String) -> Dictionary:
-	for k in ["TotalRevenue", "NetIncomeCommonStockholders", "TotalAssets", "StockholdersEquity", "OrdinarySharesNumber", "OperatingCashFlow"]:
+	for k in ["NetIncomeCommonStockholders", "TotalAssets", "StockholdersEquity", "OrdinarySharesNumber", "OperatingCashFlow"]:
 		if not v.has(k):
 			return {}
-	if v.TotalRevenue <= 0.0 or v.OrdinarySharesNumber <= 0.0 or not (v.has("OperatingIncome") or v.has("EBIT")):
+	var sales := _first(v, ["TotalRevenue", "OperatingRevenue"], _first(v, ["CostOfRevenue"]) + _first(v, ["GrossProfit"]))
+	if sales <= 0.0 or v.OrdinarySharesNumber <= 0.0 or not (v.has("OperatingIncome") or v.has("EBIT")):
 		return {}
-	var y := {"date": date, "currency": v.currency, "sales": v.TotalRevenue, "ni": v.NetIncomeCommonStockholders}
+	var y := {"date": date, "currency": v.currency, "sales": sales, "ni": v.NetIncomeCommonStockholders}
 	y.gross = _first(v, ["GrossProfit"], y.sales - _first(v, ["CostOfRevenue"]))
 	y.cogs = y.sales - y.gross
 	y.ebit = _first(v, ["OperatingIncome", "EBIT"])

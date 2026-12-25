@@ -55,6 +55,7 @@ var _join := {}
 var _acc := 0.0
 var _all_in := 0.0
 var _one_in := 0.0
+var _late_in := 0.0
 
 
 func _ready() -> void:
@@ -141,7 +142,8 @@ static func can_go_live() -> bool:
 func join(key: String) -> void:
 	var list: Array = Roster.companies(key).map(func(x): return x.symbol)
 	_join = {"key": key, "quotes": {}, "books": {}, "answers": 0, "total": list.size() * 2 + 1, "why": ""}
-	feed.wait_until = 0
+	feed.wait_until = 0.0
+	_late_in = 0.0
 	feed.ask_quote(Roster.FUNDS[key].symbol)
 	for x in list:
 		feed.ask_quote(x)
@@ -186,7 +188,11 @@ func _on_quote(symbol: String, q: Dictionary, whole: bool) -> void:
 		_join.quotes[symbol] = q
 		_step_join()
 		return
-	if not market is LiveMarket or not market.symbols().has(symbol):
+	if not market is LiveMarket:
+		return
+	if not market.symbols().has(symbol):
+		if whole and market.offer(symbol, "quote", q, clock()):
+			ticked.emit()
 		return
 	if trouble != "":
 		trouble = ""
@@ -202,6 +208,8 @@ func _on_accounts(symbol: String, years: Array) -> void:
 		_step_join()
 	elif market is LiveMarket and market.symbols().has(symbol):
 		market.take_accounts(symbol, years)
+	elif market is LiveMarket and market.offer(symbol, "years", years, clock()):
+		ticked.emit()
 
 
 func _on_failed(_symbol: String, kind: String, why: String) -> void:
@@ -220,6 +228,7 @@ func poll_now() -> void:
 func _poll(delta: float) -> void:
 	_all_in -= delta
 	_one_in -= delta
+	_late_in -= delta
 	var now := clock()
 	if _all_in <= 0.0 and feed.idle():
 		_all_in = POLL_ALL if market.trading_hours(now) else POLL_SHUT
@@ -230,6 +239,11 @@ func _poll(delta: float) -> void:
 		if market.s.checked < today:
 			market.s.checked = today
 			for x in market.s.roster:
+				feed.ask_accounts(x.symbol)
+		if _late_in <= 0.0:
+			_late_in = 1800.0
+			for x in market.missing():
+				feed.ask_quote(x.symbol)
 				feed.ask_accounts(x.symbol)
 		save_game()
 	elif _one_in <= 0.0 and feed.idle() and watching != "" and market.trading_hours(now):
