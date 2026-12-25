@@ -3,3 +3,5 @@ build/
 *.keystore
 google.cfg
 android/
+key.properties
+*.jks

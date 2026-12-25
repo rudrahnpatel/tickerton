@@ -48,11 +48,17 @@ static func books(key: String, sales: float, grow: float, margin: float) -> Dict
 
 ## Open a live market through the same code the real answers go through.
 static func join(key: String, open: bool) -> void:
+	fetch(key, open)
+	App.enter(key)
+
+
+## Open it without going there. `upto` stops after that many companies' accounts.
+static func fetch(key: String, open: bool, upto: int = 99) -> void:
 	App.feed.wait_until = 1 << 60
-	var list := Roster.companies(key)
-	App._join = {"key": key, "quotes": {}, "books": {}, "answers": 0, "total": list.size() * 2 + 1, "why": ""}
+	App.open_market(key)
 	prices(key, open)
-	for i in list.size():
+	var list := Roster.companies(key)
+	for i in mini(upto, list.size()):
 		App._on_accounts(list[i].symbol, Feed.read_accounts(books(key, 90000.0 / (i + 1), 0.22 - i * 0.025, 0.16 - i * 0.014)))
 
 

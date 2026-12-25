@@ -46,7 +46,8 @@ The practice town works offline.
 - **Prices can be late.** They come from Yahoo Finance, and the game shows how old each one is.
   For the BSE, where Yahoo keeps little history for some companies, older days on the chart come
   from the NSE.
-- Opening a market for the first time takes about a minute, because the game asks slowly.
+- Opening a market for the first time takes a minute or two, because the game asks slowly. It goes on in the
+  background while you play, and nothing is lost if you close the game halfway.
 - **Not in the browser.** Web pages are not allowed to read these prices, so the web version has
   the practice town only.
 
@@ -64,12 +65,16 @@ Google sign-in has to be switched on once by whoever builds the game:
 
 ## Install
 
+**[Download the latest version](https://github.com/rudrahnpatel/tickerton/releases/latest)**
+
 | Platform | File | Notes |
 |---|---|---|
-| Android 7+ (64-bit) | `Tickerton.apk` | Allow installs from your browser or file manager when asked. |
-| Windows 10+ | `Tickerton.exe` | Not code-signed, so SmartScreen may warn. Choose *More info*, then *Run anyway*. |
-| Linux x86-64 | `Tickerton.x86_64` | `chmod +x Tickerton.x86_64`, then run it. |
-| Web | the `web` folder | Put it on any static host. To try it locally: `python3 -m http.server` in that folder. |
+| Android 7+ (64-bit) | `.apk` | Allow installs from your browser or file manager when asked. |
+| Windows 10+ | `-windows.zip` | Not code-signed, so SmartScreen may warn. Choose *More info*, then *Run anyway*. |
+| Linux x86-64 | `-linux.zip` | Unpack it and open `Tickerton.x86_64`. |
+| Web | `-web.zip` | Put it on any static host. To try it locally: `python3 -m http.server` in that folder. |
+
+The Android, Windows and Linux versions update themselves from this repository's releases.
 
 ## Work on it
 
@@ -80,12 +85,13 @@ tools/test.sh                  # every check: rules, all lessons, all games, who
 tools/build.sh                 # release builds of all four into build/
 tools/build.sh Linux Web       # or only some
 tools/mc.py 200                # is the market still fair? plays 200 seasons with simple robots
-tools/shots.sh 540x1170 out a b c d e l g   # pictures of every screen
+tools/shots.sh 540x1170 out a b c d e l g u   # pictures of every screen
+tools/release.sh 1.2.0 notes.md   # build, check and publish a version (docs/releasing.md)
 ```
 
 Android builds need the Android SDK and Java set in Godot's editor settings, and a
 signing key in `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER` and `_PASSWORD`. Android
-only updates an app signed with the same key, so keep yours safe. The Google sign-in library in
+only updates an app signed with the same key: see [docs/releasing.md](docs/releasing.md). The Google sign-in library in
 `addons/tickerton_google` is ready built; `tools/build_android_plugin.sh` rebuilds it from source.
 
 | Folder | What is in it |

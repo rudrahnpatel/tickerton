@@ -21,7 +21,9 @@ func build() -> void:
 	where.position = Vector2(10, 10)
 	where.add_theme_font_size_override("font_size", 15)
 	where.add_theme_constant_override("icon_max_width", 16)
-	_view.ready.connect(func(): _view.add_child(where))  # after the sky, so it is drawn on top
+	_view.ready.connect(func():
+		_view.add_child(_on_the_way())
+		_view.add_child(where))  # after the sky, so it is drawn on top
 	var bg := ColorRect.new()
 	bg.color = Kit.PAPER
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -67,6 +69,25 @@ func build() -> void:
 	_fill_quests()
 	_fill_news()
 	_fill_list()
+
+
+## Markets being fetched in the background. Tap one to see how far it is.
+func _on_the_way() -> Control:
+	var col := Kit.vbox(4)
+	col.position = Vector2(10, 64)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for key in Exchange.IDS:
+		if App.places.has(key):
+			continue
+		var b := Kit.button("", "dark", "", func(): MarketPick.show_opening(main, key))
+		b.add_theme_font_size_override("font_size", 14)
+		b.set_meta("opening", key)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		col.add_child(b)
+		b.ready.connect(func(): MarketPick.follow(b, key, func():
+			b.visible = App.openings.has(key) and App.openings[key].going
+			b.text = "%s: %s" % [Exchange.rules(key).name, MarketPick.progress(key).to_lower()]))
+	return col
 
 
 func _pick(id: int) -> void:

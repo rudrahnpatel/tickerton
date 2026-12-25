@@ -463,12 +463,9 @@ func _post(url: String, form: Dictionary) -> Dictionary:
 
 
 func _http(method: int, url: String, head: Array, body: PackedByteArray) -> Dictionary:
-	var r := HTTPRequest.new()
+	var r := Fetch.new()
 	r.timeout = 20.0
 	add_child(r)
-	if r.request_raw(url, head, method, body) != OK:
-		r.queue_free()
-		return {"code": 0, "body": PackedByteArray()}
-	var got: Array = await r.request_completed
+	var got := await r.send(url, head, method, body)
 	r.queue_free()
 	return {"code": got[1] if got[0] == HTTPRequest.RESULT_SUCCESS else 0, "body": got[3]}

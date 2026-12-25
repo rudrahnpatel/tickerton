@@ -18,8 +18,10 @@ static func open(main: Main) -> void:
 			var w: float = App.places[key][1].worth()
 			var sum: String = r.sign + ("%.1f lakh" % (w / 100000.0) if r.india else str(roundi(w)))
 			v.add_child(Kit.label("Your account: %s, %s" % [sum, Fmt.signed_pct(w / r.start - 1.0, 1)], 15, Kit.SKY_DEEP, "num", true))
+		var how := Kit.label("", 15, Kit.SKY_DEEP, "num", true)
+		v.add_child(how)
 		row.add_child(v)
-		var b := Kit.button("Go" if App.places.has(key) else "Open", "primary", "", func(): _go(main, key))
+		var b := Kit.button("Open", "primary", "", func(): _go(main, key))
 		b.accessibility_name = "Open %s" % r.full
 		b.custom_minimum_size.x = 84
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -27,6 +29,10 @@ static func open(main: Main) -> void:
 		row.add_child(b)
 		c[1].add_child(row)
 		col.add_child(c[0])
+		follow(how, key, func():
+			how.text = progress(key)
+			how.visible = how.text != ""
+			b.text = "Go" if App.places.has(key) else ("Open" if how.text == "" else ("Look" if App.openings[key].going else "Go on")))
 	var t := Kit.card(Kit.BUTTER, 14, 8)
 	var row := Kit.hbox(10)
 	var v := Kit.vbox(1)
@@ -51,46 +57,99 @@ static func _go(main: Main, key: String) -> void:
 	if App.enter(key):
 		main.show_screen("town")
 		return
-	var col := main.open_sheet("Opening %s" % Exchange.rules(key).name)
+	if not App.openings.has(key) or not App.openings[key].going:
+		App.open_market(key)
+	show_opening(main, key)
+
+
+static func show_opening(main: Main, key: String) -> void:
 	var j := Joining.new()
 	j.main = main
 	j.key = key
-	col.add_child(j)
+	main.open_sheet("Opening %s" % Exchange.rules(key).name).add_child(j)
+
+
+## Calls `fn` whenever that market is a step further, for as long as `node` is on screen.
+static func follow(node: Node, key: String, fn: Callable) -> void:
+	var step := func(k: String):
+		if k == key:
+			fn.call()
+	App.opening.connect(step)
+	App.opened.connect(step)
+	node.tree_exited.connect(func():
+		App.opening.disconnect(step)
+		App.opened.disconnect(step))
+	fn.call()
+
+
+## "Opening, 15 of 25", or "" when that market is not being opened.
+static func progress(key: String) -> String:
+	if not App.openings.has(key):
+		return ""
+	var o: Opening = App.openings[key]
+	return "%s %d of %d" % ["Opening," if o.going else "Stopped at", o.done(), o.total()]
 
 
 class Joining extends VBoxContainer:
-	## Fetches two years of prices and the latest yearly accounts before the street can open.
+	## Shows how far the fetching is. Closing this changes nothing: App carries on with it.
+	static var seen := ""  ## the market whose sheet is on screen
 	var main: Main
 	var key := ""
+	var _bar: AcademyScreen.Progress
+	var _count: Label
+	var _why: Label
+	var _going := true
 
 	func _ready() -> void:
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		add_theme_constant_override("separation", 12)
-		App.joining.connect(_step)
-		App.joined.connect(_done)
-		App.join_failed.connect(_fail)
-		App.join(key)
+		seen = key
+		_build()
+		MarketPick.follow(self, key, _step)
 
 	func _exit_tree() -> void:
-		App.stop_joining()
+		seen = ""
 
-	func _step(done: int, total: int) -> void:
+	func _build() -> void:
 		Kit.clear(self)
-		add_child(Kit.speech("bull", "happy", "Fetching real prices and the latest yearly accounts. The price service likes to be asked slowly, so this takes about a minute the first time."))
-		add_child(AcademyScreen.Progress.make(done / float(total), Kit.PLUM_LIGHT, Kit.CARD, 14))
-		add_child(Kit.label("%d of %d" % [done, total], 15, Kit.INK_SOFT, "num"))
+		_going = App.openings[key].going
+		if _going:
+			add_child(Kit.speech("bull", "happy", "Fetching real prices and the latest yearly accounts. The price service likes to be asked slowly, so this takes about a minute. Close this and play on if you like. I'll tell you when the doors open."))
+		elif App.openings[key].why != "":
+			add_child(Kit.speech("bear", "worried", "The market could not be opened. What has arrived so far is kept."))
+		else:
+			add_child(Kit.speech("bear", "calm", "Stopped. What has arrived so far is kept, so you can go on from here."))
+		_bar = AcademyScreen.Progress.make(0.0, Kit.PLUM_LIGHT, Kit.CARD, 14)
+		add_child(_bar)
+		_count = Kit.label("", 15, Kit.INK_SOFT, "num")
+		add_child(_count)
+		_why = Kit.label("", 15, Kit.down(), "semi", true)
+		add_child(_why)
+		if _going:
+			add_child(Kit.button("Play on meanwhile", "primary", "", main.close_sheet))
+			add_child(Kit.button("Stop for now", "plain", "", func(): App.stop_opening(key)))
+		else:
+			add_child(Kit.button("Go on", "primary", "arrows-clockwise", func(): App.open_market(key)))
+			add_child(Kit.button("Choose something else", "plain", "", func():
+				main.close_sheet()
+				MarketPick.open(main)))
 
-	func _done(_key: String) -> void:
-		main.close_sheet()
-		main.show_screen("town")
-
-	func _fail(why: String) -> void:
-		Kit.clear(self)
-		add_child(Kit.speech("bear", "worried", "The market could not be opened. %s" % why))
-		add_child(Kit.button("Try again", "primary", "arrows-clockwise", func(): App.join(key)))
-		add_child(Kit.button("Choose something else", "plain", "", func():
+	func _step() -> void:
+		if App.enter(key):
 			main.close_sheet()
-			MarketPick.open(main)))
+			main.show_screen("town")
+			return
+		if not App.openings.has(key):
+			main.close_sheet.call_deferred()  # erased or opened on another device
+			return
+		var o: Opening = App.openings[key]
+		if o.going != _going:
+			_build()
+		_bar.part = o.done() / float(o.total())
+		_bar.queue_redraw()
+		_count.text = "%d of %d" % [o.done(), o.total()]
+		_why.text = o.why + (" It carries on by itself." if o.going else "")
+		_why.visible = o.why != ""
 
 
 ## The rules of the live market being played, in plain words.

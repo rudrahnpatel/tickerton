@@ -16,6 +16,7 @@ var _nav: Control
 var _sheets: Control
 var _toasts: VBoxContainer
 var _waiting := []
+var _update_was := ""
 var _worth: Label
 var _sub: Label
 var _play: Button
@@ -37,6 +38,9 @@ func _ready() -> void:
 	App.reported.connect(_on_report)
 	App.linked.connect(_fill_top)
 	App.adopted.connect(_on_adopted)
+	App.opened.connect(_on_opened)
+	App.opening.connect(_on_opening)
+	App.updater.changed.connect(_on_update)
 	var beat := Timer.new()  # keeps the age of live prices honest
 	beat.wait_time = 5.0
 	beat.autostart = true
@@ -193,6 +197,34 @@ func _on_adopted() -> void:
 	toast("Your progress is up to date with your other devices.", "good")
 
 
+## A live market has finished opening in the background.
+func _on_opened(key: String) -> void:
+	if MarketPick.Joining.seen != key:  # its own sheet takes the player there
+		toast("%s is open." % Exchange.rules(key).full, "good", "Go there", func():
+			while sheet_open():
+				close_sheet()
+			if App.enter(key):
+				show_screen("town"))
+
+
+func _on_opening(key: String) -> void:
+	var o: Opening = App.openings.get(key)
+	if o and not o.going and o.why != "" and MarketPick.Joining.seen != key:
+		toast("%s could not be opened. %s" % [Exchange.rules(key).full, o.why], "bad")
+
+
+## A new version: ask once, at a moment when nothing else is going on.
+func _on_update() -> void:
+	var u := App.updater
+	if sheet_open() or not App.profile.intro:
+		return
+	if u.ask and u.state == "found" and screen_name in ["town", "company", "portfolio", "academy", "practice"]:
+		UpdateSheet.open(self)
+	elif _update_was == "fetching" and u.state in ["ready", "failed"]:
+		toast("The update is ready." if u.state == "ready" else "The update did not arrive.", "good" if u.state == "ready" else "bad", "Show", func(): UpdateSheet.open(self))
+	_update_was = u.state
+
+
 func _on_changed() -> void:
 	_fill_top()
 	if current:
@@ -345,6 +377,7 @@ func show_screen(name: String, args: Dictionary = {}) -> void:
 	s.build()
 	_mark_nav()
 	_fill_top()
+	_on_update.call_deferred()
 
 
 func _notification(what: int) -> void:
@@ -449,7 +482,8 @@ func close_sheet() -> void:
 		var due := _waiting.slice(-2)
 		_waiting = []
 		for w in due:
-			toast(w[0], w[1])
+			toast.callv(w)
+		_on_update.call_deferred()
 
 
 func sheet_open() -> bool:
@@ -459,9 +493,9 @@ func sheet_open() -> bool:
 # --- toasts ---
 
 ## Messages that arrive while a sheet is open are shown once it closes.
-func toast(text: String, kind: String) -> void:
+func toast(text: String, kind: String, act: String = "", fn: Callable = Callable()) -> void:
 	if sheet_open():
-		_waiting.append([text, kind])
+		_waiting.append([text, kind, act, fn])
 		return
 	var looks := {"good": [Kit.up(), Color.WHITE, "check-circle"], "bad": [Kit.down(), Color.WHITE, "warning"], "news": [Kit.CARD, Kit.INK, "newspaper"], "quest": [Kit.SUN, Kit.PLUM_DEEP, "star"]}
 	var l: Array = looks.get(kind, looks.news)
@@ -476,6 +510,10 @@ func toast(text: String, kind: String) -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(Kit.icon(l[2], 21, l[1]))
 	row.add_child(Kit.label(text, 15, l[1], "semi", true))
+	if act != "":
+		row.add_child(Kit.button(act, "plain", "", func():
+			p.queue_free()
+			fn.call()))
 	p.add_child(row)
 	_toasts.add_child(p)
 	while _toasts.get_child_count() > 2:
@@ -485,7 +523,7 @@ func toast(text: String, kind: String) -> void:
 	if kind == "news":
 		Sfx.play("news")
 	var tw := p.create_tween()
-	tw.tween_interval(3.6)
+	tw.tween_interval(3.6 if act == "" else 9.0)
 	tw.tween_property(p, "modulate:a", 0.0, 0.35)
 	tw.tween_callback(p.queue_free)
 

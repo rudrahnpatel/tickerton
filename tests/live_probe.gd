@@ -87,7 +87,7 @@ func _init() -> void:
 	f._done(job, HTTPRequest.RESULT_SUCCESS, 429, PackedByteArray())
 	ok("asks again, later each time", f._queue.size() == 1 and first > 1.0 and f.wait_until - Time.get_unix_time_from_system() > first * 1.5)
 	var gave_up := [0]
-	f.failed.connect(func(_a, _b, _c): gave_up[0] += 1)
+	f.failed.connect(func(_a, _b, _c, _d): gave_up[0] += 1)
 	f._queue.clear()
 	job[4] = Feed.TRIES
 	f._done(job, HTTPRequest.RESULT_SUCCESS, 429, PackedByteArray())

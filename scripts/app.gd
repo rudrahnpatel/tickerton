@@ -8,9 +8,8 @@ signal toast(text: String, kind: String)
 signal go(screen: String, args: Dictionary)
 signal reported(q: int)
 signal season_ended
-signal joining(done: int, total: int)  ## a live market is being fetched for the first time
-signal joined(key: String)
-signal join_failed(why: String)
+signal opening(key: String)            ## a live market being fetched is a step further, held up, or stopped
+signal opened(key: String)
 signal adopted                         ## progress from another device has arrived
 signal linked                          ## the state of the price connection changed
 
@@ -51,10 +50,11 @@ var places := {}          ## "town", "nse", "bse", "us" -> [market, book, when t
 var place := "town"
 var feed: Feed
 var cloud: Cloud
+var updater: Updater
 var device := ""          ## tells this device's XP from another's when they are added up
 var watching := ""        ## symbol of the live share on screen
 var trouble := ""         ## why prices are not arriving, if they are not
-var _join := {}
+var openings := {}        ## live markets being fetched for the first time: key -> Opening
 var _acc := 0.0
 var _all_in := 0.0
 var _one_in := 0.0
@@ -70,11 +70,17 @@ func _ready() -> void:
 	feed.accounts.connect(_on_accounts)
 	feed.failed.connect(_on_failed)
 	load_game()
+	for k in Exchange.IDS:
+		var o := Opening.resume(k)
+		if o and not places.has(k) and can_go_live():
+			openings[k] = o
 	if device == "":
 		device = Cloud._random().left(12)
 	apply_settings()
 	cloud = Cloud.new()
 	add_child(cloud)
+	updater = Updater.new()
+	add_child(updater)
 	get_tree().auto_accept_quit = false
 	cloud.sync()
 
@@ -107,8 +113,18 @@ func set_season(m: Market, state) -> void:
 	_settle("town", m, Portfolio.open(m) if state == null else Portfolio.restore(m, state))
 
 
+func _put(key: String, m: Market, b: Portfolio = null) -> void:
+	places[key] = [m, b if b else LiveBook.open_live(m), 1]  # untouched, so it never wins from an account that was really played
+
+
+## Rules and names follow the market being played.
+func _look() -> void:
+	Exchange.use(market.s.exchange)
+	Companies.now = market.s.roster if market.is_live() else Companies.LIST
+
+
 func _settle(key: String, m: Market, b: Portfolio) -> void:
-	places[key] = [m, b, 1]  # untouched, so it never wins from an account that was really played
+	_put(key, m, b)
 	place = key
 	market = m
 	book = b
@@ -134,8 +150,7 @@ func enter(key: String) -> bool:
 		place = key
 		market = places[key][0]
 		book = places[key][1]
-		Exchange.use(market.s.exchange)
-		Companies.now = market.s.roster if market.is_live() else Companies.LIST
+		_look()
 	profile.place = key
 	if key != "town":
 		profile.exchange = key
@@ -155,16 +170,23 @@ static func can_go_live() -> bool:
 	return not OS.has_feature("web")
 
 
-func join(key: String) -> void:
-	var list: Array = Roster.companies(key).map(func(x): return x.symbol)
-	_join = {"key": key, "quotes": {}, "books": {}, "answers": 0, "total": list.size() * 2 + 1, "why": ""}
-	feed.wait_until = 0.0
-	_late_in = 0.0
-	feed.ask_quote(Roster.FUNDS[key].symbol)
-	for x in list:
-		feed.ask_quote(x)
-		feed.ask_accounts(x)
-	joining.emit(0, _join.total)
+## Fetch a market for the first time. This goes on in the background, whatever the player does meanwhile.
+func open_market(key: String) -> void:
+	if places.has(key):
+		return
+	if not openings.has(key):
+		var o := Opening.new()
+		o.key = key
+		openings[key] = o
+	openings[key].go()
+	opening.emit(key)
+
+
+## What has been fetched stays, for when the player goes on with it.
+func stop_opening(key: String) -> void:
+	if openings.has(key):
+		openings[key].stop()
+		opening.emit(key)
 
 
 ## Drop a live account and its history.
@@ -176,37 +198,52 @@ func close_place(key: String) -> void:
 	save_game()
 
 
-func stop_joining() -> void:
-	_join = {}
+## One request at a time, so prices of the market being played keep coming in between.
+func _carry_on() -> void:
+	if openings.is_empty() or not feed.idle():
+		return
+	var now := clock()
+	for o: Opening in openings.values():
+		if o.going and now >= o.next_try:
+			var p: Array = o.next(now)
+			if p.is_empty():
+				_open_up(o)
+			elif p[1] == "quote":
+				feed.ask_quote(p[0])
+			else:
+				feed.ask_accounts(p[0])
+			return
 
 
-func _step_join() -> void:
-	_join.answers += 1
-	joining.emit(_join.answers, _join.total)
-	if _join.answers < _join.total:
+func _stepped(o: Opening) -> void:
+	if o.going and o.next(clock()).is_empty():
+		_open_up(o)
+	else:
+		opening.emit(o.key)
+
+
+## Everything is in. The player may be busy elsewhere, so this does not take them there.
+func _open_up(o: Opening) -> void:
+	if not o.enough():
+		o.stop(o.why if o.why != "" else "Too few companies had usable numbers.")
+		opening.emit(o.key)
 		return
-	var j := _join
-	_join = {}
-	var both: Array = j.books.keys().filter(func(k): return j.quotes.has(k) and LiveMarket.fits(j.quotes[k], j.books[k]))
-	if both.size() < MIN_STREET or not j.quotes.has(Roster.FUNDS[j.key].symbol):
-		join_failed.emit(j.why)
-		return
-	set_speed(0)
-	var m := LiveMarket.begin(j.key, j.quotes, j.books, clock())
-	_settle(j.key, m, LiveBook.open_live(m))
-	if profile.closed.has(j.key):
-		touch()
-	profile.exchange = j.key
-	profile.place = j.key
+	openings.erase(o.key)
+	_put(o.key, LiveMarket.begin(o.key, o.quotes, o.books, clock()))
+	if market:
+		_look()
+	if profile.closed.has(o.key):
+		places[o.key][2] = clock()
 	save_game()
-	joined.emit(j.key)
+	Opening.forget(o.key)
+	opened.emit(o.key)
 
 
 func _on_quote(symbol: String, q: Dictionary, whole: bool) -> void:
-	if not _join.is_empty():
-		_join.quotes[symbol] = q
-		_step_join()
-		return
+	for o: Opening in openings.values():
+		if o.take(symbol, "quote", q, clock()):
+			_stepped(o)
+			return
 	if not market is LiveMarket:
 		return
 	if not market.symbols().has(symbol):
@@ -222,20 +259,22 @@ func _on_quote(symbol: String, q: Dictionary, whole: bool) -> void:
 
 
 func _on_accounts(symbol: String, years: Array) -> void:
-	if not _join.is_empty():
-		_join.books[symbol] = years
-		_step_join()
-	elif market is LiveMarket and market.symbols().has(symbol):
+	for o: Opening in openings.values():
+		if o.take(symbol, "accounts", years, clock()):
+			_stepped(o)
+			return
+	if market is LiveMarket and market.symbols().has(symbol):
 		market.take_accounts(symbol, years)
 	elif market is LiveMarket and market.offer(symbol, "years", years, clock()):
 		ticked.emit()
 
 
-func _on_failed(_symbol: String, kind: String, why: String) -> void:
-	if not _join.is_empty():
-		_join.why = why
-		_step_join()
-	elif kind == "quote" and trouble != why:
+func _on_failed(symbol: String, kind: String, why: String, again: bool) -> void:
+	for o: Opening in openings.values():
+		if o.miss(symbol, kind, why, again, clock()):
+			_stepped(o)
+			return
+	if market is LiveMarket and market.symbols().has(symbol) and kind == "quote" and trouble != why:
 		trouble = why
 		linked.emit()
 
@@ -290,8 +329,9 @@ func order(o: Dictionary) -> String:
 
 func _process(delta: float) -> void:
 	if market is LiveMarket:
-		if _join.is_empty():
-			_poll(delta)
+		_poll(delta)
+	_carry_on()
+	if market is LiveMarket:
 		return
 	if market == null or speed == 0 or not time_allowed or market.is_over():
 		return
@@ -467,6 +507,9 @@ func adopt(d: Dictionary) -> void:
 	market = null
 	book = null
 	_open_places(d.places)
+	for k in places:
+		openings.erase(k)
+		Opening.forget(k)
 	save_game()
 	adopted.emit()
 
@@ -524,6 +567,9 @@ func erase_everything() -> void:
 	place = "town"
 	market = null
 	book = null
+	openings = {}
+	for k in Exchange.IDS:
+		Opening.forget(k)
 	apply_settings()
 	save_game()
 	if cloud:
@@ -537,15 +583,25 @@ func _notification(what: int) -> void:
 		_leave()
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		poll_now()
+		for o: Opening in openings.values():
+			o.next_try = 0
 		cloud.sync()
+		updater.back()
 	if what == NOTIFICATION_APPLICATION_PAUSED and cloud:
 		cloud.sync()
 	if what == NOTIFICATION_APPLICATION_PAUSED and speed > 0:
 		set_speed(0)
 
 
-## Give the last changes a few seconds to reach Google Drive before the window closes.
 func _leave() -> void:
+	await send_last()
+	updater.closing()
+	get_tree().quit()
+
+
+## Give the last changes a few seconds to reach Google Drive before the window closes.
+func send_last() -> void:
+	save_game()
 	if cloud and cloud.signed_in():
 		var late := get_tree().create_timer(4.0)
 		var done := [false]
@@ -555,4 +611,3 @@ func _leave() -> void:
 		send.call()
 		while not done[0] and late.time_left > 0.0:
 			await get_tree().process_frame
-	get_tree().quit()

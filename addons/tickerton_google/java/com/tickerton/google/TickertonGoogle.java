@@ -3,6 +3,9 @@ package com.tickerton.google;
 import android.accounts.Account;
 import android.app.Activity;
 import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 
 import com.google.android.gms.auth.api.identity.AuthorizationClient;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
@@ -90,6 +93,23 @@ public class TickertonGoogle extends GodotPlugin {
         Activity activity = getActivity();
         if (activity != null) {
             activity.runOnUiThread(() -> client(activity).clearToken(ClearTokenRequest.builder().setToken(token).build()));
+        }
+    }
+
+    /** Whether Android lets this app hand over a new version of itself. */
+    @UsedByGodot
+    public boolean canInstall() {
+        Activity activity = getActivity();
+        return activity != null && (Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls());
+    }
+
+    /** Opens the page in Android's settings where the player can allow that. */
+    @UsedByGodot
+    public void askInstall() {
+        Activity activity = getActivity();
+        if (activity != null && Build.VERSION.SDK_INT >= 26) {
+            activity.runOnUiThread(() -> activity.startActivity(
+                    new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.getPackageName()))));
         }
     }
 

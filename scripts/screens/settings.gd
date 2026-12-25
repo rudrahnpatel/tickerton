@@ -25,6 +25,10 @@ static func open(main: Main) -> void:
 		row.add_child(b)
 		c[1].add_child(row)
 		col.add_child(c[0])
+	if App.updater.kind != "":
+		var up := UpdateSheet.Card.new()
+		up.main = main
+		col.add_child(up)
 	if App.market is LiveMarket:
 		var key: String = App.place
 		col.add_child(Kit.button("Close this %s account" % Exchange.now.name, "plain", "arrows-clockwise", func():
@@ -32,7 +36,7 @@ static func open(main: Main) -> void:
 				App.close_place(key)
 				main.show_screen("town"))))
 	elif App.market:
-		col.add_child(Kit.button("Abandon this season and start a new one", "plain", "arrows-clockwise", func():
+		col.add_child(Kit.button("Start a new season", "plain", "arrows-clockwise", func():
 			_confirm(main, "Start a new season?", "Your current holdings are dropped and this season is not graded. Lessons, XP and best scores stay.", "Start over", func():
 				App.new_season()
 				main.show_screen("town"))))

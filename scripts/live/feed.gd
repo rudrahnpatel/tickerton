@@ -6,7 +6,7 @@ extends Node
 
 signal quote(symbol: String, q: Dictionary, whole: bool)  ## whole: two years, not just the latest days
 signal accounts(symbol: String, years: Array)
-signal failed(symbol: String, kind: String, why: String)
+signal failed(symbol: String, kind: String, why: String, again: bool)  ## again: worth asking once more later
 
 const HOST := "https://query1.finance.yahoo.com"
 const LINES := ["TotalRevenue", "OperatingRevenue", "CostOfRevenue", "GrossProfit", "OperatingIncome", "EBIT", "InterestExpense", "TaxProvision",
@@ -56,26 +56,22 @@ func _process(_delta: float) -> void:
 
 
 func _send(job: Array) -> void:
-	var r := HTTPRequest.new()
-	r.timeout = 15.0
+	var r := Fetch.new()
+	r.timeout = 20.0
 	if prepare.is_valid():
 		prepare.call(r)
 	add_child(r)
 	_busy += 1
 	wait_until = Time.get_unix_time_from_system() + GAP
-	r.request_completed.connect(func(result: int, code: int, _h, body: PackedByteArray):
-		_busy -= 1
-		r.queue_free()
-		_done(job, result, code, body))
-	if r.request(job[2], ["Accept: application/json", "User-Agent: Tickerton/1.0"]) != OK:
-		_busy -= 1
-		r.queue_free()
-		failed.emit(job[0], job[1], "The request could not be sent.")
+	var got := await r.send(job[2], ["Accept: application/json", "User-Agent: Tickerton/1.0"])
+	_busy -= 1
+	r.queue_free()
+	_done(job, got[0], got[1], got[3])
 
 
 func _done(job: Array, result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS:
-		_fail(job[0], job[1], "No connection to the price service.")
+		_fail(job[0], job[1], "No connection to the price service.", true)
 		return
 	if code != 200:
 		_strikes += 1
@@ -84,20 +80,20 @@ func _done(job: Array, result: int, code: int, body: PackedByteArray) -> void:
 			job[4] += 1
 			_queue.append(job)
 			return
-		_fail(job[0], job[1], "The price service asked us to slow down." if code == 429 else "The price service answered with error %d." % code)
+		_fail(job[0], job[1], "The price service asked us to slow down." if code == 429 else "The price service answered with error %d." % code, code == 429 or code >= 500)
 		return
 	_strikes = 0
 	var data = JSON.parse_string(body.get_string_from_utf8())
 	if job[1] == "quote":
 		var q := read_quote(data)
 		if q.is_empty():
-			_fail(job[0], job[1], "The price service sent something unreadable.")
+			_fail(job[0], job[1], "The price service sent something unreadable.", false)
 		else:
 			_got(job[0], q, job[3])
 	else:
 		var years := read_accounts(data)
 		if years.size() < 2:
-			failed.emit(job[0], job[1], "No usable accounts were found.")
+			failed.emit(job[0], job[1], "No usable accounts were found.", false)
 		else:
 			accounts.emit(job[0], years)
 
@@ -117,14 +113,14 @@ func _got(symbol: String, q: Dictionary, whole: bool) -> void:
 		quote.emit(symbol, q, whole)
 
 
-func _fail(symbol: String, kind: String, why: String) -> void:
+func _fail(symbol: String, kind: String, why: String, again: bool) -> void:
 	var twin := symbol.trim_suffix(".NS") + ".BO"
 	if kind == "quote" and symbol.ends_with(".NS") and _thin.has(twin):
 		var own: Dictionary = _thin[twin]
 		_thin.erase(twin)
 		quote.emit(twin, own, true)
 	else:
-		failed.emit(symbol, kind, why)
+		failed.emit(symbol, kind, why, again)
 
 
 ## `own` prices where there are any, `other`'s before that.

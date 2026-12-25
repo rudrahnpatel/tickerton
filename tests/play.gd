@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its real screens and checks the rules hold.
-## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>|cloud
+## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>|cloud|opening|update
 var main: Main
 var fails := 0
 var checks := 0
@@ -513,13 +513,334 @@ func cloud() -> void:
 	ok(st.wrong.is_empty(), "every request was well formed: %s" % [st.wrong])
 	OS.kill(pid)
 
+# --- opening a live market in the background, on made-up numbers
+
+## What closing the game and starting it again does to App.
+func _restart() -> void:
+	App.save_game()
+	App.openings = {}
+	App.places = {}
+	App.load_game()
+	for k in Exchange.IDS:
+		var o := Opening.resume(k)
+		if o:
+			App.openings[k] = o
+
+
+func _press(n: Node, text: String) -> void:
+	for b in buttons(n):
+		if b.text == text and b.is_visible_in_tree():
+			b.pressed.emit()
+			return
+	ok(false, "no button '%s'" % text)
+
+
+func _says(text: String) -> bool:
+	return main.find_children("*", "Label", true, false).any(func(l): return l.is_visible_in_tree() and l.text.contains(text))
+
+
+func opening() -> void:
+	var list := Roster.companies("nse")
+	var all := list.size() * 2 + 1
+	App.feed.wait_until = 1 << 60
+	main.show_screen("town")
+	MarketPick.open(main)
+	await frames(2)
+	_press(main._sheets, "Open")
+	FakeWorld.fetch("nse", true, 2)
+	var o: Opening = App.openings.nse
+	var got := list.size() + 3
+	ok(o.done() == got and o.total() == all, "%d of %d" % [o.done(), o.total()])
+	await frames(2)
+	ok(_says("%d of %d" % [got, all]), "the sheet counts along")
+	_press(main._sheets, "Play on meanwhile")
+	await frames(2)
+	ok(not main.sheet_open() and App.openings.has("nse") and App.openings.nse.going, "closing the sheet does not stop it")
+	var chip: Array = buttons(main.current).filter(func(b): return b.has_meta("opening") and b.is_visible_in_tree())
+	ok(chip.size() == 1 and chip[0].text.contains("%d of %d" % [got, all]), "town shows how far it is")
+	App.advance()
+	ok(App.place == "town" and App.speed == 0, "the season can be played meanwhile")
+	App._on_accounts(list[2].symbol, Feed.read_accounts(FakeWorld.books("nse", 5000.0, 0.1, 0.1)))
+	ok(o.done() == got + 1 and chip[0].text.contains(str(got + 1)), "and answers keep counting")
+	App._on_accounts(list[2].symbol, Feed.read_accounts(FakeWorld.books("nse", 5000.0, 0.1, 0.1)))
+	ok(o.done() == got + 1, "the same answer twice counts once")
+	MarketPick.open(main)
+	await frames(2)
+	ok(_says("%d of %d" % [got + 1, all]), "the list of markets shows it too")
+	_press(main._sheets, "Look")
+	ok(App.openings.nse == o and o.done() == got + 1, "looking again does not start over")
+	main.close_sheet()
+
+	_restart()
+	o = App.openings.nse
+	ok(o.done() == got + 1 and o.going, "closing the game loses nothing")
+	ok(o.next(App.clock()) == [list[3].symbol, "accounts"], "only what is missing is asked for: %s" % [o.next(App.clock())])
+	App.feed._queue.clear()
+	App._carry_on()
+	ok(App.feed._queue.size() == 1 and App.feed._queue[0][0] == list[3].symbol, "and it goes on by itself")
+	var night := Opening.resume("nse")
+	ok(night.next(App.clock() + 86400) == [Roster.FUNDS.nse.symbol, "quote"], "yesterday's prices are fetched again")
+	ok(night.at.has([list[0].symbol, "accounts"]) and night._fresh([list[0].symbol, "accounts"], App.clock() + 86400), "accounts keep for longer")
+
+	MarketPick.show_opening(main, "nse")
+	await frames(2)
+	App._on_failed(list[3].symbol, "accounts", "No connection to the price service.", true)
+	ok(o.done() == got + 1 and o.going and _says("No connection"), "a lost connection is a pause")
+	ok(o.next_try > App.clock(), "with a wait before the next try")
+	_press(main._sheets, "Stop for now")
+	await frames(2)
+	ok(not o.going and _says("Stopped."), "it can be stopped")
+	App.feed._queue.clear()
+	App._carry_on()
+	ok(App.feed._queue.is_empty(), "and then asks for nothing")
+	_restart()
+	o = App.openings.nse
+	ok(not o.going and o.done() == got + 1, "it stays stopped after a restart")
+	main.close_sheet()
+	MarketPick.open(main)
+	await frames(2)
+	ok(_says("Stopped at %d of %d" % [got + 1, all]), "the list says so")
+	_press(main._sheets, "Go on")
+	ok(o.going, "and goes on")
+	main.close_sheet()
+
+	# one company has no accounts, the rest arrive while the player is in a lesson
+	main.show_screen("lesson", {"id": "share"})
+	App._on_failed(list[3].symbol, "accounts", "No usable accounts were found.", false)
+	for i in range(4, list.size()):
+		App._on_accounts(list[i].symbol, Feed.read_accounts(FakeWorld.books("nse", 5000.0, 0.1, 0.1)))
+	ok(App.places.has("nse") and App.places.nse[0].s.companies.size() == list.size() - 1, "opened without the one that is missing")
+	ok(App.openings.is_empty() and not FileAccess.file_exists(Opening.path("nse")), "nothing left over")
+	ok(App.place == "town" and not App.market.is_live() and Companies.now == Companies.LIST and Exchange.id == App.market.s.exchange, "the player is not moved")
+	ok(main.screen_name == "lesson" and _says("is open."), "but is told")
+	_press(main._toasts, "Go there")
+	ok(App.place == "nse" and main.screen_name == "town", "and can go there")
+
+	# a second market opens while the first is being played
+	FakeWorld.fetch("bse", true, 1)
+	o = App.openings.bse
+	var had: int = o.done()
+	var before: float = App.market.price(0)
+	App._on_quote(list[0].symbol, Feed.read_quote(FakeWorld.quote("nse", App.clock(), true, 999.0, 5)), true)
+	ok(App.market.price(0) != before and o.done() == had, "prices still reach the market being played")
+	App._on_failed(list[0].symbol, "quote", "No connection to the price service.", true)
+	ok(App.trouble != "" and o.why == "", "and so does its trouble")
+	MarketPick.show_opening(main, "bse")
+	FakeWorld.fetch("bse", true)
+	await frames(2)
+	ok(App.place == "bse" and not main.sheet_open() and Exchange.id == "bse", "a player who is watching is taken there")
+
+	# nothing usable, then opened on another device, then erased
+	App.open_market("us")
+	for p in App.openings.us.parts():
+		App._on_failed(p[0], p[1], "The price service answered with error 404.", false)
+	ok(not App.places.has("us") and not App.openings.us.going and _says("could not be opened"), "says when it cannot be done")
+	App.open_market("us")
+	ok(App.openings.us.done() == 0 and App.openings.us.going, "and can be tried again")
+	var other := App.snapshot()
+	other.places.us = other.places.bse
+	App.adopt(other)
+	ok(App.openings.is_empty() and not FileAccess.file_exists(Opening.path("us")), "an account from another device ends the fetching")
+	App.close_place("nse")
+	App.open_market("nse")
+	App.erase_everything()
+	ok(App.openings.is_empty() and Opening.resume("nse") == null, "erased with everything else")
+	main.show_screen("title")
+	App.feed._queue.clear()
+
+# --- new versions, against a stand-in for GitHub
+
+class FakePhone extends RefCounted:
+	var allowed := false
+	var asked := 0
+	func canInstall() -> bool: return allowed
+	func askInstall() -> void: asked += 1
+
+
+func update() -> void:
+	ok(Updater.newer("v1.10.0", "1.9.9") and Updater.newer("2.0", "v1.9.9") and not Updater.newer("v1.1.0", "1.1.0") and not Updater.newer("v1.2.0-beta", "1.1.0") and not Updater.newer("", "1.0.0"), "versions compare as numbers")
+	ok(Updater.lines("## New\n\n- **Faster**\n* `x`\nSee it.\n---\n- how to install") == [[false, "New"], [true, "Faster"], [true, "x"], [false, "See it."]], "release notes read well")
+	var u := App.updater
+	ok(u.kind == "", "a copy run from the editor never updates itself")
+	await u.check(true)
+	ok(u.state == "", "and asks nobody")
+
+	var at := ProjectSettings.globalize_path("user://github")
+	DirAccess.make_dir_recursive_absolute(at + "/game")
+	var c := Crypto.new()
+	var key := c.generate_rsa(2048)
+	var cert := c.generate_self_signed_certificate(key, "CN=localhost,O=Test,C=IN", "20260101000000", "20400101000000")
+	key.save(at + "/key.pem")
+	cert.save(at + "/cert.pem")
+	Fetch.trust = cert
+	var port := randi_range(20000, 50000) + OS.get_process_id() % 999
+	var pid := OS.create_process("python3", [ProjectSettings.globalize_path("res://tests/fake_github.py"), str(port), at + "/cert.pem", at + "/key.pem", at])
+	await get_tree().create_timer(1.0).timeout
+	u.api = "https://localhost:%d" % port
+	u.kind = "linux"
+	u.here = "1.0.0"
+	u._exe = at + "/game/My game.x86_64"
+	_put(u._exe, "old program".to_utf8_buffer())
+	var asks := func() -> int: return FileAccess.get_file_as_string(at + "/log").count("/releases/latest")
+
+	main.show_screen("town")
+	await u.check()
+	ok(u.state == "current" and asks.call() == 1, "no release yet is no trouble: %s %s" % [u.state, u.note])
+	ok(FileAccess.get_file_as_string(at + "/log").contains(" localhost:%d" % port), "the server is told the name it was asked for")
+	_put(at + "/busy", PackedByteArray([1]))
+	u.last = 0
+	await u.check()
+	ok(u.state == "" and not main.sheet_open(), "trouble stays quiet when nobody asked")
+	await u.check(true)
+	ok(u.state == "failed" and u.note.contains("503"), "and is told when somebody did")
+	DirAccess.remove_absolute(at + "/busy")
+
+	# a release with files for all three
+	var zip := ZIPPacker.new()
+	zip.open(at + "/tickerton-1.1.0-linux.zip")
+	zip.start_file("Tickerton.x86_64")
+	zip.write_file(c.generate_random_bytes(3000000))
+	zip.close()
+	DirAccess.copy_absolute(at + "/tickerton-1.1.0-linux.zip", at + "/tickerton-1.1.0.apk")
+	var release := {"tag_name": "v1.1.0", "draft": false, "prerelease": false, "html_url": "https://localhost/page", "body": "## New\n- Opens markets in the background\n---\nInstall it like this", "assets": []}
+	for f in ["tickerton-1.1.0-linux.zip", "tickerton-1.1.0.apk"]:
+		release.assets.append({"name": f, "browser_download_url": "%s/download/v1.1.0/%s" % [u.api, f], "size": FileAccess.get_file_as_bytes(at + "/" + f).size(), "digest": "sha256:" + FileAccess.get_sha256(at + "/" + f)})
+	_put(at + "/release.json", JSON.stringify(release).to_utf8_buffer())
+	ok(Updater.read(release, "windows", "1.0.0").is_empty(), "nothing is offered without a file for this computer")
+	ok(Updater.read(release.merged({"prerelease": true}, true), "linux", "1.0.0").is_empty() and Updater.read(release, "linux", "1.1.0").is_empty(), "nor a trial version, nor the one we have")
+	ok(Updater.read(release, "android", "1.0.0").name == "tickerton-1.1.0.apk", "a phone gets the phone's file")
+
+	var n: int = asks.call()
+	u.last = App.clock() - 100
+	await u.check()
+	ok(asks.call() == n, "it does not look again within six hours")
+	main.show_screen("lesson", {"id": "share"})
+	u.last = App.clock() - Updater.EVERY - 5
+	await u.check()
+	await frames(3)
+	ok(asks.call() == n + 1 and u.state == "found" and not main.sheet_open(), "a lesson is not interrupted")
+	main.show_screen("town")
+	await frames(3)
+	ok(main.sheet_open() and _says("Tickerton 1.1.0 is out") and _says("Opens markets") and not _says("Install it"), "the town asks")
+	_press(main._sheets, "Later")
+	await frames(3)
+	main.show_screen("portfolio")
+	await frames(3)
+	ok(not main.sheet_open(), "once")
+	Settings.open(main)
+	await frames(2)
+	ok(_says("Version 1.1.0 is out"), "settings remember it")
+	_press(main._sheets, "Show")
+	await frames(2)
+	_press(main._sheets, "Skip this version")
+	main.close_sheet()
+	u.state = ""
+	u.last = 0
+	await u.check()
+	await frames(3)
+	ok(u.state == "found" and not main.sheet_open(), "a skipped version is not brought up again")
+	u.start()
+	ok(u.skipped == "v1.1.0", "not even after a restart")
+
+	# fetching: cancelled, cut off, damaged, then whole
+	UpdateSheet.open(main)
+	await frames(2)
+	_press(main._sheets, "Update")
+	await _until(func(): return u.part > 0.2)
+	ok(u.state == "fetching" and _says(" of 3 MB"), "the download shows how far it is")
+	_press(main._sheets, "Cancel")
+	await frames(4)
+	ok(u.state == "found" and DirAccess.get_files_at(Updater.DIR).is_empty(), "and can be cancelled")
+	_put(at + "/cut", PackedByteArray([1]))
+	u.fetch()
+	await _until(func(): return u.state != "fetching")
+	ok(u.state == "failed" and DirAccess.get_files_at(Updater.DIR).is_empty(), "half a download is thrown away: " + u.note)
+	DirAccess.remove_absolute(at + "/cut")
+	var right: String = u.offer.digest
+	u.offer.digest = "sha256:" + "0".repeat(64)
+	u.fetch()
+	await _until(func(): return u.state != "fetching")
+	ok(u.state == "failed" and u.note.contains("damaged") and _says("damaged"), "and so is a damaged one")
+	u.offer.digest = right
+	_press(main._sheets, "Try again")
+	await frames(2)
+	_press(main._sheets, "Play on meanwhile")
+	await _until(func(): return u.state != "fetching")
+	await frames(2)
+	ok(u.state == "ready" and _says("The update is ready."), "a good one arrives while playing: " + u.note)
+	n = FileAccess.get_file_as_string(at + "/log").count("/files/")
+	u.state = "found"
+	await u.fetch()
+	ok(u.state == "ready" and FileAccess.get_file_as_string(at + "/log").count("/files/") == n, "and is not fetched twice")
+
+	# putting it in place
+	var program := ZIPReader.new()
+	program.open(u.file())
+	var fresh := program.read_file("Tickerton.x86_64")
+	program.close()
+	u.closing()
+	ok(FileAccess.get_file_as_bytes(u._exe) == fresh and FileAccess.get_unix_permissions(u._exe) == 0x1ed, "the program is replaced, under the name the player gave it")
+	ok(DirAccess.get_files_at(at + "/game") == PackedStringArray(["My game.x86_64"]), "nothing is left beside it")
+	u.here = "1.1.0"
+	u.state = ""
+	u.start()
+	await frames(2)
+	ok(_says("now version 1.1.0") and DirAccess.get_files_at(Updater.DIR).is_empty(), "the new version says so and clears up")
+	u.here = "1.0.0"
+	u.state = "found"
+	await u.fetch()
+	u._exe = at + "/nowhere/game.x86_64"
+	ok(not u.swap() and u.state == "failed" and u.note.contains("download page"), "a folder that cannot be written to is explained")
+
+	# a phone
+	var phone := FakePhone.new()
+	var opened := []
+	u.kind = "android"
+	u._native = phone
+	u._open = func(p: String) -> int:
+		opened.append(p)
+		return OK
+	u.last = 0
+	u.skipped = ""
+	u.state = ""
+	await u.check()
+	await frames(3)
+	_press(main._sheets, "Update")
+	await _until(func(): return u.state != "fetching")
+	await frames(2)
+	_press(main._sheets, "Install")
+	await frames(2)
+	ok(phone.asked == 1 and opened.is_empty() and _says("Allow installs"), "Android's permission is asked for first")
+	phone.allowed = true
+	u.back()
+	ok(opened.size() == 1 and opened[0].begins_with("/") and opened[0].ends_with("/updates/tickerton-1.1.0.apk") and FileAccess.file_exists(opened[0]), "then the file goes to Android's installer: %s" % [opened])
+	u.state = ""
+	u.start()
+	ok(FileAccess.file_exists(opened[0]), "it is kept until it is in place")
+	OS.kill(pid)
+	await _until(func(): return u.state != "checking")
+	Fetch._engine_way.clear()
+	var r := Fetch.new()
+	add_child(r)
+	await r.send(u.api)
+	var there: bool = Fetch._engine_way.has("localhost:%d" % port)
+	await r.send(u.api)
+	ok(there and not Fetch._engine_way.has("localhost:%d" % port), "a server that does not answer over IPv4 is tried the other way, and back")
+
+
+func _put(path: String, b: PackedByteArray) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(b)
+	f.close()
+
 # --- the real thing: opens a market over the network. Not part of tools/test.sh.
 
 func real() -> void:
 	var a := OS.get_cmdline_user_args()
 	var key := a[1]
 	var env := OS.get_environment("HTTPS_PROXY").trim_prefix("http://").trim_suffix("/")
-	App.feed.prepare = func(r: HTTPRequest):
+	App.feed.prepare = func(r: Fetch):
+		r.as_is = true
 		if env != "":
 			r.set_https_proxy(env.get_slice(":", 0), int(env.get_slice(":", 1)))
 		var ca := OS.get_environment("SSL_CERT_FILE")
@@ -529,14 +850,28 @@ func real() -> void:
 			r.set_tls_options(TLSOptions.client(chain))
 	var t := Time.get_ticks_msec()
 	var end := [""]
-	App.joined.connect(func(_k): end[0] = "opened")
-	App.join_failed.connect(func(why): end[0] = "failed: " + why)
-	App.join(key)
-	while end[0] == "" and Time.get_ticks_msec() - t < 100000:
+	App.opened.connect(func(_k): end[0] = "opened")
+	MarketPick._go(main, key)
+	var acts := {15: "sheet closed", 18: "game restarted"}
+	while end[0] == "" and Time.get_ticks_msec() - t < 170000:
 		await frames()
+		var o: Opening = App.openings.get(key)
+		if o and not o.going:
+			end[0] = "failed: " + o.why
+		elif o and acts.has(o.done()):
+			print("%.0f s, %s: %s" % [(Time.get_ticks_msec() - t) / 1000.0, MarketPick.progress(key), acts[o.done()]])
+			if o.done() == 15:
+				main.close_sheet()
+			else:
+				_restart()
+				print("  after it: %s" % MarketPick.progress(key))
+			acts.erase(o.done())
 	print("%s: %s after %.0f s" % [key, end[0], (Time.get_ticks_msec() - t) / 1000.0])
 	if end[0] != "opened":
 		return
+	print("still playing in: %s, messages: %s" % [App.place, main._toasts.find_children("*", "Label", true, false).map(func(l): return l.text)])
+	App.enter(key)
+	main.show_screen("town")
 	var m: LiveMarket = App.market
 	print("companies %d, still missing %s, status %s" % [m.s.companies.size(), m.missing().map(func(x): return x.ticker), m.status(App.clock(), "")])
 	print("fund %s, %d days" % [Fmt.price(m.price(-1)), m.s.fund.size()])

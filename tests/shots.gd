@@ -172,6 +172,41 @@ func set_l() -> void:
 	MarketPick.rules(main)
 	await snap("47_live_rules", 14)
 
+## Opening a market in the background, and a new version.
+func set_u() -> void:
+	skip_intro()
+	main.show_screen("town", {"at": 2})
+	FakeWorld.fetch("nse", true, 1)
+	MarketPick.show_opening(main, "nse")
+	await snap("60_opening", 14)
+	App._on_failed(Roster.companies("nse")[1].symbol, "accounts", "No connection to the price service.", true)
+	await snap("61_opening_held_up", 14)
+	main.close_sheet()
+	await snap("62_town_meanwhile", 14)
+	MarketPick.open(main)
+	await snap("63_pick_meanwhile", 14)
+	main.close_sheet()
+	FakeWorld.fetch("nse", true)
+	await snap("64_open_now", 14)
+	Kit.clear(main._toasts)
+	var u := App.updater
+	u.kind = "android"
+	u.offer = {"tag": "v1.2.0", "version": "1.2.0", "notes": "- Real markets open in the background, and nothing is fetched twice.\n- Prices arrive on networks where IPv6 does not work.\n- The game updates itself.", "page": "x", "name": "x", "url": "x", "size": 28200000, "digest": ""}
+	u.state = "found"
+	UpdateSheet.open(main)
+	await snap("65_update", 14)
+	u.part = 0.43
+	u._now("fetching")
+	await snap("66_fetching", 14)
+	u.waiting = true
+	u._now("ready")
+	await snap("67_ready", 14)
+	u._now("failed", "The download stopped halfway.")
+	await snap("68_failed", 14)
+	main.close_sheet()
+	Settings.open(main)
+	await snap("69_settings", 14)
+
 ## Google sign-in: not set up, signed out, and signed in. Nothing here talks to Google.
 func set_g() -> void:
 	App.cloud.client_id = "example"
