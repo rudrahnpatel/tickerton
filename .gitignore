@@ -2,3 +2,4 @@ build/
 .godot/
 *.keystore
 google.cfg
+android/

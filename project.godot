@@ -42,6 +42,10 @@ theme/default_font_multichannel_signed_distance_field=false
 
 pointing/emulate_touch_from_mouse=false
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/tickerton_google/plugin.cfg")
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

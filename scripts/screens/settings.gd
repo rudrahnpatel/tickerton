@@ -3,8 +3,7 @@ class_name Settings
 static func open(main: Main) -> void:
 	var col := main.open_sheet("Settings")
 	var s: Dictionary = App.profile.settings
-	if App.cloud.available():
-		col.add_child(CloudCard.new())
+	col.add_child(CloudCard.new())
 	for x in [["sound", "Sound effects", ""], ["color_blind", "Colour-blind palette", "Gains in blue, losses in orange."], ["calm", "Calm mode", "No moving crowd, clouds or fades."]]:
 		var c := Kit.card(Kit.CARD, 14, 2)
 		var row := Kit.hbox(10)
@@ -74,6 +73,9 @@ class CloudCard extends PanelContainer:
 		var v := Kit.vbox(8)
 		add_child(v)
 		v.add_child(Kit.label("Play on all your devices", 17, Kit.INK, "bold", true))
+		if not cl.available():
+			v.add_child(Kit.label("Google sign-in is not set up in this copy of the game yet, so progress stays on this device.", 15, Kit.INK_SOFT, "body", true))
+			return
 		if cl.signing_in():
 			v.add_child(Kit.label("Finish signing in in your browser, then come back here.", 15, Kit.INK, "body", true))
 			v.add_child(Kit.button("Cancel", "plain", "", cl.cancel))
@@ -81,12 +83,14 @@ class CloudCard extends PanelContainer:
 			var when := "Syncing now" if cl.busy else ("Not synced yet" if cl.synced_at == 0 else "Last synced %s" % _ago(App.clock() - cl.synced_at))
 			v.add_child(Kit.label("%s\n%s" % [cl.who, when], 15, Kit.INK, "num", true))
 			var row := Kit.flow(8)
-			var now := Kit.button("Sync now", "primary", "arrows-clockwise", cl.sync)
+			var now := Kit.button("Sync now", "primary", "arrows-clockwise", cl.sync_now)
 			now.disabled = cl.busy
 			row.add_child(now)
 			row.add_child(Kit.button("Sign out", "plain", "sign-out", cl.sign_out))
 			row.add_child(Kit.button("Delete the copy in Drive", "plain", "x-circle", _delete))
 			v.add_child(row)
+			if cl.needs_click():
+				v.add_child(Kit.label("Browsers let the game stay connected for an hour at a time. Press Sync now to connect again.", 14, Kit.INK_SOFT, "body", true))
 		else:
 			v.add_child(Kit.label("Sign in with Google to carry your XP, lessons and market accounts between phone and computer. They are kept in a private folder in your own Google Drive. The game cannot see your other files.", 15, Kit.INK, "body", true))
 			v.add_child(Kit.label("Lessons and XP from both devices are added together. For each market, the account you played most recently is kept.", 14, Kit.INK_SOFT, "body", true))

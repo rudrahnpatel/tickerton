@@ -474,6 +474,42 @@ func cloud() -> void:
 	c.sign_out()
 	ok(not FileAccess.file_exists(Cloud.KEEP) and c._refresh == "" and c._access == "", "signing out forgets the login on this device")
 	st = await _ask("/test/stats")
+	# phones and browsers: Google's own code hands over the pass
+	var asked := []
+	var next := ["c"]
+	c._ask_native = func(ask: bool): asked.append(ask)
+	c._take_native = func() -> String: return "" if asked.is_empty() else next.pop_front() if next.size() > 1 else next[0]
+	c._drop_native = func(t: String): asked.append(t)
+	await c.sign_in()
+	ok(not c.signed_in() and c.note.contains("cancelled") and asked == [true], "phone: cancelling the account picker")
+	var pass_: String = (await _ask("/test/pass")).pass
+	next.assign(["", "", "t" + pass_])
+	await c.sign_in()
+	ok(c.signed_in() and c.who == "player@example.com" and not c.busy, "phone: signs in: %s" % c.note)
+	await _ask("/test/expire")
+	var newer: String = (await _ask("/test/pass")).pass
+	next.assign(["t" + newer])
+	App.add_xp(1)
+	ok(await c.sync() and asked.slice(-2) == [pass_, false], "phone: drops the old pass and gets a new one quietly")
+	c._until = 0
+	next.assign(["eno network"])
+	ok(not await c.sync() and c.signed_in(), "phone: no network keeps you signed in")
+	next.assign(["n"])
+	ok(not await c.sync() and not c.signed_in() and c.note.contains("sign in again"), "phone: access withdrawn")
+	next.assign(["t" + newer])
+	await c.sign_in()
+	c._web = true
+	c._until = 0
+	asked.clear()
+	ok(not await c.sync() and asked.is_empty() and c.needs_click(), "browser: never opens a window by itself")
+	Settings.open(main)
+	await frames(3)
+	plain("settings on the web", false)
+	main.close_sheet()
+	await c.sync_now()
+	ok(asked == [false] and not c.needs_click() and c.signed_in(), "browser: connects again on a click")
+	c.sign_out()
+	st = await _ask("/test/stats")
 	ok(st.wrong.is_empty(), "every request was well formed: %s" % [st.wrong])
 	OS.kill(pid)
 

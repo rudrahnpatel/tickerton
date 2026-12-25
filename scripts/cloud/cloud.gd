@@ -8,8 +8,8 @@ signal changed
 const SCOPE := "https://www.googleapis.com/auth/drive.appdata"
 const FILE := "tickerton.save"
 const KEEP := "user://google.dat"
-const QUIET := 25.0        ## seconds after the last change before it is sent
-const OFTEN := 60.0        ## and never more often than this
+const QUIET := 8.0         ## seconds after the last change before it is sent
+const OFTEN := 30.0        ## and never more often than this
 
 ## Tests point these at a stand-in for Google.
 var auth_url := "https://accounts.google.com/o/oauth2/v2/auth"
@@ -36,17 +36,53 @@ var _heard := ""
 var _state := ""
 var _verifier := ""
 var _give_up := 0.0
-var _android: Object
+var _clicked := false
+## Phones and browsers get their passes from Google's own code, through these two calls:
+## `_ask_native` starts asking, `_take_native` gives the answer once there is one.
+var _ask_native := Callable()
+var _take_native := Callable()
+var _drop_native := Callable()
+var _web := false
+
+const WEB := """
+window.tkt = {out: ''};
+(function () {
+	const s = document.createElement('script');
+	s.src = 'https://accounts.google.com/gsi/client';
+	s.async = true;
+	document.head.appendChild(s);
+})();
+window.tktAsk = function (id, scope, who, pick) {
+	tkt.out = '';
+	if (!window.google || !google.accounts) { tkt.out = 'eGoogle sign-in has not loaded yet. Try again in a moment.'; return; }
+	const o = {client_id: id, scope: scope, prompt: pick ? 'select_account' : '',
+		callback: r => { tkt.out = r.access_token ? 't' + r.access_token : (r.error === 'access_denied' ? 'c' : 'e' + r.error); },
+		error_callback: e => { tkt.out = e.type === 'popup_closed' ? 'c' : (e.type === 'popup_failed_to_open' ? 'eYour browser blocked the Google window. Allow pop-ups for this page.' : 'e' + e.type); }};
+	if (who) o.login_hint = who;
+	google.accounts.oauth2.initTokenClient(o).requestAccessToken();
+};
+window.tktTake = function () { const a = tkt.out; tkt.out = ''; return a; };
+"""
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if Engine.has_singleton("TickertonGoogle"):
+		var g := Engine.get_singleton("TickertonGoogle")
+		_ask_native = func(ask: bool): g.authorize(SCOPE, ask, who)
+		_take_native = func() -> String: return g.take()
+		_drop_native = func(t: String): g.drop(t)
 	var cfg := ConfigFile.new()
-	if cfg.load("res://google.cfg") == OK:
+	# A file beside the program wins over the one built in, so a finished build can be set up too.
+	if cfg.load(OS.get_executable_path().get_base_dir().path_join("google.cfg")) == OK or cfg.load("res://google.cfg") == OK:
 		client_id = cfg.get_value("desktop", "client_id", "")
 		client_secret = cfg.get_value("desktop", "client_secret", "")
-		if OS.has_feature("android") and cfg.get_value("android", "enabled", false) and Engine.has_singleton("TickertonGoogle"):
-			_android = Engine.get_singleton("TickertonGoogle")
+		if OS.has_feature("web") and cfg.get_value("web", "client_id", "") != "":
+			_web = true
+			client_id = cfg.get_value("web", "client_id")
+			JavaScriptBridge.eval(WEB, true)
+			_ask_native = func(ask: bool): JavaScriptBridge.eval("tktAsk(%s, %s, %s, %s)" % [JSON.stringify(client_id), JSON.stringify(SCOPE), JSON.stringify(who if who.contains("@") else ""), "true" if ask else "false"], true)
+			_take_native = func() -> String: return str(JavaScriptBridge.eval("tktTake()", true))
 	var f := FileAccess.open_encrypted_with_pass(KEEP, FileAccess.READ, _key()) if FileAccess.file_exists(KEEP) else null
 	if f:
 		var d = f.get_var()
@@ -68,7 +104,7 @@ func _keep() -> void:
 
 ## Whether this copy of the game has been set up for signing in at all.
 func available() -> bool:
-	return _android != null or (client_id != "" and not OS.has_feature("mobile") and not OS.has_feature("web"))
+	return _ask_native.is_valid() or (client_id != "" and not OS.has_feature("mobile") and not OS.has_feature("web"))
 
 
 func signed_in() -> bool:
@@ -83,8 +119,12 @@ func signing_in() -> bool:
 
 func sign_in() -> void:
 	note = ""
-	if _android:
-		if await _token(true) != "":
+	if _ask_native.is_valid():
+		busy = true
+		changed.emit()
+		var t := await _token(true)
+		busy = false
+		if t != "":
 			await _welcome()
 		changed.emit()
 		return
@@ -215,16 +255,8 @@ func _welcome() -> void:
 func _token(ask: bool = false) -> String:
 	if _access != "" and App.clock() < _until:
 		return _access
-	if _android:
-		_android.authorize(ask)
-		var got: Array = await _android.answered
-		if got[0] == "":
-			if ask:
-				_say("Signing in was cancelled." if got[1] == "" else "Google said: %s" % got[1])
-			return ""
-		_access = got[0]
-		_until = App.clock() + 3000
-		return _access
+	if _ask_native.is_valid():
+		return await _native(ask)
 	if _refresh == "":
 		return ""
 	var r := await _post(token_url, {"client_id": client_id, "client_secret": client_secret, "refresh_token": _refresh, "grant_type": "refresh_token"})
@@ -235,6 +267,48 @@ func _token(ask: bool = false) -> String:
 		_forget()
 		_say("Google asks you to sign in again. Your progress here is safe.")
 	return ""
+
+
+func _native(ask: bool) -> String:
+	if _web and not ask and not _clicked:
+		return ""  # browsers only let Google open its window straight after a click
+	_ask_native.call(ask)
+	var a := ""
+	var left := 300.0 if ask or _web else 20.0
+	while a == "" and left > 0.0:
+		await get_tree().process_frame
+		left -= get_process_delta_time()
+		a = _take_native.call()
+	match a.left(1):
+		"t":
+			_access = a.substr(1)
+			_until = App.clock() + 3000
+			return _access
+		"n":
+			_forget()
+			_say("Google asks you to sign in again. Your progress here is safe.")
+		"c":
+			_say("Signing in was cancelled.")
+		"u":
+			_say("Google does not know this copy of the game yet. Whoever built it has to register it first: see docs/google-sign-in.md.")
+		"e":
+			if ask or _web:
+				_say("Google said: %s" % a.substr(1))
+		_:
+			_say("Google did not answer. Try again.")
+	return ""
+
+
+## A browser's pass lasts an hour and only a click can renew it.
+func needs_click() -> bool:
+	return _web and signed_in() and (_access == "" or App.clock() >= _until)
+
+
+## The player pressed "Sync now".
+func sync_now() -> void:
+	_clicked = true
+	await sync()
+	_clicked = false
 
 
 func _forget() -> void:
@@ -262,7 +336,7 @@ func soon() -> void:
 
 ## Fetch, join with what is here, and send back whatever Google did not have yet.
 func sync() -> bool:
-	if not signed_in() or busy:
+	if not signed_in() or busy or (needs_click() and not _clicked):
 		return false
 	busy = true
 	_due = -1.0
@@ -378,6 +452,8 @@ func _call(method: int, path: String, body := PackedByteArray(), type: String = 
 		var r := await _http(method, api + path, head, body)
 		if r.code != 401:
 			return r
+		if _drop_native.is_valid():
+			_drop_native.call(t)
 		_access = ""  # ran out early; ask for a new one, once
 	return {"code": 401, "body": PackedByteArray()}
 

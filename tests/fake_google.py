@@ -43,6 +43,7 @@ class H(BaseHTTPRequestHandler):
             if w == "expire": access.clear()
             if w == "withdraw": access.clear(); refresh.clear()
             if w == "put": files.clear(); files["x"] = [self.body(), n[0] + 100]; n[0] += 101
+            if w == "pass": a = new("a"); access.add(a); return self.out(200, {"pass": a, "files": len(files)})
             if w == "twice": files["y"] = [next(iter(files.values()))[0], new("")]
             return self.out(200, {"wrong": wrong, "files": len(files), "signed": len(refresh), "size": sum(len(f[0]) for f in files.values())})
         if self.headers.get("Authorization", "").removeprefix("Bearer ") not in access: return self.out(401, {"error": "token"})
