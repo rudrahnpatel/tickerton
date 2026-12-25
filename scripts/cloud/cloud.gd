@@ -93,7 +93,7 @@ func _ready() -> void:
 
 
 static func _key() -> String:
-	return "tickerton" + OS.get_unique_id()
+	return "tickerton" + ("" if OS.has_feature("web") else OS.get_unique_id())  # browsers have no machine id
 
 
 func _keep() -> void:
