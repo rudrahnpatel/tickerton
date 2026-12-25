@@ -545,6 +545,12 @@ func real() -> void:
 		var last: Dictionary = c.years[-1].get("ttm", c.years[-1])
 		print("  %-14s %10s  days %d%s  profit to %s  P/E %s  cap %s" % [Companies.now[c.id].name, Fmt.price(x.price), c.c.size(), " (older from NSE)" if c.get("grafted", false) else "", last.date, Fmt.ratio(x.pe), Fmt.money_m(x.cap)])
 	print("order: ", App.order({"id": 0, "side": "buy", "n": 2, "reason": "hunch", "checks": [], "stop": 0.0}))
+	if a.size() > 2:  # pictures too: real <market> <folder>
+		for x in [["town", {"at": 2}], ["company", {"id": 0}], ["company", {"id": 0, "tab": "reports", "sheet": "income"}], ["company", {"id": 4}], ["company", {"id": 0, "tab": "chart"}], ["company", {"id": 1, "tab": "worth"}], ["portfolio", {}]]:
+			main.show_screen(x[0], x[1])
+			Kit.clear(main._toasts)
+			await frames(50)
+			get_viewport().get_texture().get_image().save_png("%s/%s_%s_%s%s.png" % [a[2], key, x[0], x[1].get("id", ""), x[1].get("tab", "")])
 
 # --- open everything everywhere
 

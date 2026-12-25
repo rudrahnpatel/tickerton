@@ -88,8 +88,8 @@ static func cell_m(v: float) -> String:
 
 static func cell(v: float) -> String:
 	var a := absf(v)
-	var t := commas(roundi(a)) if a >= 99.95 else "%.1f" % a
-	return "(%s)" % t if v < -0.05 else t
+	var t := commas(roundi(a)) if a >= 99.95 else ("0" if a < 0.05 else "%.1f" % a)
+	return "(%s)" % t if v <= -0.05 else t
 
 
 ## Labels on a price axis whose lines are `grid` apart.

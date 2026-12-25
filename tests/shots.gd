@@ -171,3 +171,21 @@ func set_l() -> void:
 	await snap("46_live_portfolio")
 	MarketPick.rules(main)
 	await snap("47_live_rules", 14)
+
+## Google sign-in: not set up, signed out, and signed in. Nothing here talks to Google.
+func set_g() -> void:
+	App.cloud.client_id = "example"
+	main.show_screen("title")
+	await snap("50_title", 30)
+	skip_intro()
+	App.cloud.client_id = ""
+	main.show_screen("town")
+	Settings.open(main)
+	await snap("51_unset", 14)
+	App.cloud.client_id = "example"
+	App.cloud.changed.emit()
+	await snap("52_signed_out", 14)
+	App.cloud.who = "player@example.com"
+	App.cloud.synced_at = App.clock() - 600
+	App.cloud.changed.emit()
+	await snap("53_signed_in", 14)

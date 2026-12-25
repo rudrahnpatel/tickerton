@@ -14,6 +14,8 @@ const INCOME := [
 	["tax", "Tax", -1, false, "The government's share of the profit.", "Usually a steady share of profit."],
 	["ni", "Net profit", 1, true, "What is left for the owners. The famous 'bottom line'.", "Check it against cash from operations. Profit is an opinion, cash is a fact."],
 ]
+## Real companies put far more than losses on this line, and often gains.
+const OTHER := ["one_off", "Other items", -1, false, "Everything outside the main business: gains on investments, write-offs, and profit that belongs to other owners of shared businesses. In brackets, it cost money.", "If this line swings a lot, judge the company by its operating profit instead."]
 const BALANCE := [
 	["cash", "Cash", 1, false, "Money in the bank on the last day of the year.", "Enough to survive a bad year without begging for more."],
 	["recv", "Owed by customers", 1, false, "Receivables: things sold but not yet paid for.", "It should grow about as fast as sales. If it races ahead, some of those sales may never turn into money."],

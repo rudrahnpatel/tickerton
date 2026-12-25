@@ -238,6 +238,9 @@ func _company_news() -> void:
 ## One bar and its key: how a dollar of sales is shared out.
 static func split_parts(y: Dictionary) -> Array:
 	var parts := [["Making the goods", y.cogs, Color("b7a3c4")], ["Running costs", y.opex + y.wear, Color("8d74a0")], ["Interest and tax", y.interest + y.tax + y.one_off, Color("5b3a70")]]
+	if y.has("date"):
+		# Gains elsewhere can outweigh interest and tax. Then they add to profit instead of eating into sales.
+		parts[2][0] = "Interest, tax and other items" if parts[2][1] >= 0.0 else "Added by gains elsewhere, after tax"
 	if y.ni >= 0.0:
 		parts.append(["Profit", y.ni, Kit.up()])
 	return parts
@@ -255,7 +258,7 @@ func _split(y: Dictionary) -> Control:
 		swatch.custom_minimum_size = Vector2(13, 13)
 		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(swatch)
-		row.add_child(Leader.make(p[0], Fmt.price(p[1] / y.sales)))
+		row.add_child(Leader.make(p[0], ("+" if p[1] < 0.0 else "") + Fmt.price(absf(p[1]) / y.sales)))
 		v.add_child(row)
 	if y.ni < 0.0:
 		v.add_child(Kit.label("For every $1.00 it took in, it spent %s more. That is the part past the red line." % Fmt.price(-y.ni / y.sales), 15, Kit.down(), "semi", true))
@@ -309,6 +312,8 @@ func _reports() -> void:
 	var t := Kit.card(Kit.CARD, 6, 0)
 	t[1].add_child(_sheet_row(["", "", 1, false], names, Fmt.unit(), true))
 	for r in rows:
+		if r[0] == "one_off" and years[0].has("date"):
+			r = Explain.OTHER
 		if r[0] in ["one_off", "wear", "rest", "owe", "cf_rest", "fin_rest"] and years.all(func(y): return absf(y[r[0]]) < 0.05):
 			continue
 		var cells := years.map(func(y): return Fmt.cell_m(y[r[0]] * r[2]))

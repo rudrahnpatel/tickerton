@@ -7,11 +7,14 @@ cd "$(dirname "$0")/.."; G=${GODOT:-godot}
 [ $# -eq 0 ] && set -- Linux Windows Android Web
 declare -A OUT=([Linux]=linux/Tickerton.x86_64 [Windows]=windows/Tickerton.exe [Android]=android/Tickerton.apk [Web]=web/index.html)
 mkdir -p build && touch build/.gdignore
+# Android is built with Gradle, because of the Google sign-in library. The first build downloads a lot.
+T=(); [ -d android/build ] || T=(--install-android-build-template)
 timeout 90 "$G" --headless --import >/dev/null 2>&1
 bad=0
 for p in "$@"; do
   mkdir -p "build/$(dirname "${OUT[$p]}")"
-  ( timeout 280 "$G" --headless --export-release "$p" "build/${OUT[$p]}" > "build/$p.log" 2>&1; echo "exit $?" >> "build/$p.log" ) &
+  X=(); [ "$p" = Android ] && X=("${T[@]}")
+  ( timeout 580 "$G" --headless "${X[@]}" --export-release "$p" "build/${OUT[$p]}" > "build/$p.log" 2>&1; echo "exit $?" >> "build/$p.log" ) &
 done; wait
 # The web engine is 40 MB raw. web/shell.html unpacks the .gz in the browser.
 [ -f build/web/index.wasm ] && gzip -9 -n -f build/web/index.wasm

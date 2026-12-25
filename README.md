@@ -1,9 +1,9 @@
 # Tickerton
 
 A game for learning to invest. Every building on the street is a listed company, and
-you can own a piece of any of them. Read their accounts, decide what they are worth,
-buy with pretend money, and find out at the end of the season whether you were right
-or only lucky.
+you can own a piece of any of them. Practise in an invented town, then trade real companies
+on the NSE, the BSE or in the US at current prices, with pretend money. Read their accounts, decide what they are worth,
+buy, and find out at the end of the season whether you were right or only lucky.
 
 Runs natively on Android, Windows and Linux, and in a web browser.
 
@@ -27,7 +27,38 @@ Runs natively on Android, Windows and Linux, and in a web browser.
   accounts, trade an unknown chart, and price a share in your head.
 
 A season is three years and can be paused, sped up or skipped to the next report day.
-Progress saves by itself, on your device only. The game never goes online.
+The practice town works offline.
+
+## Live markets
+
+| Market | Companies | Starting money |
+|---|---|---|
+| NSE | 12, such as Reliance, TCS and Titan | ₹1,00,000 |
+| BSE | the same 12, at BSE prices | ₹1,00,000 |
+| US | 13, such as Apple, Costco and Ford | $10,000 |
+
+- **Real time, real numbers.** Current prices, two years of daily prices, and the yearly
+  accounts each company published. A live market runs on its exchange's own clock and cannot
+  be sped up. An order placed while it is shut waits and fills at the next opening price.
+- **Real rules.** Each market's charges and taxes on a sale, price limits and trading halts.
+- **Prices can be late.** They come from Yahoo Finance, and the game shows how old each one is.
+  For the BSE, where Yahoo keeps little history for some companies, older days on the chart come
+  from the NSE.
+- Opening a market for the first time takes about a minute, because the game asks slowly.
+- **Not in the browser.** Web pages are not allowed to read these prices, so the web version has
+  the practice town only.
+
+The prices come from the public addresses behind Yahoo Finance's website. That is not an official
+service: it can change or stop, and Yahoo's terms decide what it may be used for. Read them, or
+switch `scripts/live/feed.gd` to a paid data provider, before offering the game to the public.
+
+## Your progress on every device
+
+Progress saves by itself on your device. Sign in with Google in Settings and it follows you between
+phone, computer and browser, through a private folder in your own Google Drive. There is no server.
+
+Google sign-in has to be switched on once by whoever builds the game:
+[docs/google-sign-in.md](docs/google-sign-in.md).
 
 ## Install
 
@@ -40,23 +71,26 @@ Progress saves by itself, on your device only. The game never goes online.
 
 ## Work on it
 
-Open the folder in [Godot 4.7.2](https://godotengine.org) and press play. No plugins.
+Open the folder in [Godot 4.7.2](https://godotengine.org) and press play.
 
 ```
 tools/test.sh                  # every check: rules, all lessons, all games, whole seasons
 tools/build.sh                 # release builds of all four into build/
 tools/build.sh Linux Web       # or only some
 tools/mc.py 200                # is the market still fair? plays 200 seasons with simple robots
-tools/shots.sh 540x1170 out a b c d e   # pictures of every screen
+tools/shots.sh 540x1170 out a b c d e l g   # pictures of every screen
 ```
 
 Android builds need the Android SDK and Java set in Godot's editor settings, and a
 signing key in `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `_USER` and `_PASSWORD`. Android
-only updates an app signed with the same key, so keep yours safe.
+only updates an app signed with the same key, so keep yours safe. The Google sign-in library in
+`addons/tickerton_google` is ready built; `tools/build_android_plugin.sh` rebuilds it from source.
 
 | Folder | What is in it |
 |---|---|
 | `scripts/sim` | The market: companies with linked statements, prices, portfolio, grading |
+| `scripts/live` | Live markets: fetching prices and accounts, the exchange's clock, orders |
+| `scripts/cloud` | Google sign-in, the save in Drive, and joining two devices' progress |
 | `scripts/data` | Company descriptions, news, lessons, glossary. Start here to change the words |
 | `scripts/ui` | Colours, buttons, charts, and all artwork, drawn as SVG from code |
 | `scripts/screens` | One file per screen or practice game |
@@ -74,7 +108,9 @@ had risen most in 26%. Real markets are far less generous.
 
 ## Credits
 
-Made with [Godot](https://godotengine.org) (MIT). Fonts: Bungee, Barlow and Noto (SIL OFL).
+Made with [Godot](https://godotengine.org) (MIT). Fonts: Bungee, Barlow, Hind and Noto (SIL OFL).
 Icons: Phosphor (MIT). Licence texts sit beside the files in `assets`.
 
-The companies, prices and news are invented. This is a game, not financial advice.
+The town's companies, prices and news are invented. Live markets show real companies, and the game is
+not connected with them, with Yahoo or with any exchange. It never places a real order. This is a game,
+not financial advice.
