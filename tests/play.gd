@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its real screens and checks the rules hold.
-## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>
+## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>|cloud
 var main: Main
 var fails := 0
 var checks := 0
@@ -293,6 +293,189 @@ func _ticket(id: int, starts: String) -> void:
 	if go.size() == 1:
 		go[0].pressed.emit()
 	ok(not main.sheet_open(), "ticket closed")
+
+# --- two devices and a stand-in for Google
+
+var _google := ""
+
+func _ask(path: String, body := PackedByteArray()) -> Dictionary:
+	var r := HTTPRequest.new()
+	add_child(r)
+	r.request_raw(_google + path, [], HTTPClient.METHOD_POST if body.size() > 0 else HTTPClient.METHOD_GET, body)
+	var got: Array = await r.request_completed
+	r.queue_free()
+	var d := JSON.new()  # quiet about pages that are not JSON
+	return d.data if got[0] == OK and d.parse(got[3].get_string_from_utf8()) == OK and d.data is Dictionary else {}
+
+func _until(what: Callable, secs: float = 6.0) -> bool:
+	var t := Time.get_ticks_msec()
+	while not what.call() and Time.get_ticks_msec() - t < secs * 1000.0:
+		await get_tree().process_frame
+	return what.call()
+
+## Put this device away and pick up another, brand new one.
+func _other_device(name: String) -> Dictionary:
+	var kept := {"data": App.snapshot(), "device": App.device}
+	App.cloud._forget()
+	App.device = name
+	App.profile = App._fresh_profile()
+	App.places = {}
+	App.market = null
+	App.book = null
+	main.show_screen("title")
+	return kept
+
+func _back_to(kept: Dictionary) -> void:
+	App.cloud._forget()
+	App.device = kept.device
+	App.adopt(kept.data)
+
+func _sign_in() -> bool:
+	App.cloud.sign_in()
+	return await _until(func(): return App.cloud.signed_in() and not App.cloud.busy)
+
+func cloud() -> void:
+	var port := randi_range(20000, 50000) + OS.get_process_id() % 999
+	var pid := OS.create_process("python3", [ProjectSettings.globalize_path("res://tests/fake_google.py"), str(port)])
+	_google = "http://127.0.0.1:%d" % port
+	for i in 40:
+		if (await _ask("/test/hello")).has("files"):
+			break
+		await get_tree().create_timer(0.1).timeout
+	var c := App.cloud
+	c.auth_url = _google + "/auth"
+	c.token_url = _google + "/token"
+	c.api = _google
+	c.client_id = "desk"
+	c.client_secret = "shh"
+	c.open_browser = func(url: String):
+		var r := HTTPRequest.new()
+		add_child(r)
+		r.request(url)
+		await r.request_completed
+		r.queue_free()
+
+	# the phone: some lessons, XP and a season under way
+	App.device = "phone"
+	App.new_season(31)
+	App.add_xp(100)
+	App.profile.lessons = {"share": 3, "price": 1}
+	App.profile.settings.calm = true
+	for i in 30:
+		App.advance()
+	App.buy(-1, 3, "fund", [], 0.0, 0.0)
+	var xp_phone: int = App.profile.xp
+	var worth := App.book.worth()
+	Settings.open(main)
+	ok(await _sign_in(), "signs in: %s" % c.note)
+	ok(c.who == "player@example.com" and c.synced_at > 0, "shows the account")
+	await frames(3)
+	plain("settings signed in", false)
+	main.close_sheet()
+	var st := await _ask("/test/stats")
+	ok(st.files == 1.0 and st.wrong.is_empty(), "one file in Drive, every request correct: %s" % st)
+	print("  save in Drive: %d bytes" % st.size)
+
+	# a new computer: its untouched first season must not replace the real one
+	var phone := _other_device("computer")
+	App.add_xp(40)
+	App.profile.lessons = {"price": 3, "cash": 2}
+	App.profile.settings.sound = false
+	ok(App.market.day() == 0 and App.places.town[2] == 1, "a fresh install starts untouched")
+	ok(await _sign_in(), "computer signs in: %s" % c.note)
+	ok(App.market.day() == 30 and App.book.shares(-1) == 3 and is_equal_approx(App.book.worth(), worth), "the phone's season arrived")
+	ok(App.profile.xp == xp_phone + 40, "XP adds up: %d" % App.profile.xp)
+	ok(App.profile.lessons == {"share": 3, "price": 3, "cash": 2}, "lessons join: %s" % App.profile.lessons)
+	ok(not App.profile.settings.sound and not App.profile.settings.calm, "settings stay with the device")
+	ok(main.screen_name == "town", "leaves the title screen")
+
+	# play on at the computer, then pick up the phone again
+	App.advance()
+	App.places.town[2] += 5
+	FakeWorld.join("nse", true)
+	App.order({"id": 0, "side": "buy", "n": 4, "reason": "hunch", "checks": [], "stop": 0.0})
+	ok(await c.sync(), "computer syncs")
+	var both: int = App.profile.xp
+	var pc := {"data": App.snapshot(), "device": App.device}
+	_back_to(phone)
+	ok(App.market.day() == 30, "phone is behind")
+	ok(await _sign_in(), "phone signs in again")
+	ok(App.profile.xp == both and App.places.town[0].day() == 31 and App.places.has("nse") and App.places.nse[1].shares(0) == 4, "phone catches up")
+	ok(App.profile.settings.calm and App.place == "town", "phone keeps its settings and place")
+	var before := Merge.essence(App.snapshot())
+	ok(await c.sync() and await c.sync() and Merge.essence(App.snapshot()) == before and App.profile.xp == both, "syncing again changes nothing")
+
+	# things that go wrong
+	await _ask("/test/expire")
+	App.add_xp(1)
+	ok(await c.sync(), "an expired pass is renewed")
+	await _ask("/test/twice")
+	ok(await c.sync() and (await _ask("/test/stats")).files == 1.0, "two copies become one")
+	await _ask("/test/put", "garbage that is not a save".to_utf8_buffer())
+	ok(await c.sync() and (await _ask("/test/stats")).size > 1000.0 and App.profile.xp == both + 1, "a damaged copy is replaced")
+	var future := App.snapshot()
+	future.version = App.SAVE_VERSION + 1
+	await _ask("/test/put", Merge.pack(future))
+	ok(not await c.sync() and c.note.contains("newer version"), "a newer game's save is left alone")
+	await _ask("/test/put", Merge.pack(App.snapshot()))
+	ok(await c.sync(), "and works again after")
+
+	# close a market here, and it stays closed there
+	App.enter("nse")
+	App.close_place("nse")
+	App.profile.closed.nse += 10
+	await c.sync()
+	var here := {"data": App.snapshot(), "device": App.device}
+	_back_to(pc)
+	ok(App.places.has("nse"), "computer still has it")
+	await _sign_in()
+	ok(not App.places.has("nse"), "a closed account stays closed")
+
+	# erase everywhere
+	App.erase_everything()
+	main.show_screen("title")
+	await _until(func(): return not c.busy)
+	await c.sync()
+	_other_device("tablet")
+	App.add_xp(9)
+	await _sign_in()
+	ok(App.profile.xp == 9, "erasing does not touch progress that was never synced")
+	_back_to(here)
+	ok(App.profile.xp > 9, "phone still has its progress")
+	await _sign_in()
+	ok(App.profile.xp == 9 and App.profile.lessons.is_empty() and App.places.keys() == ["town"] and App.places.town[2] == 1, "erasing reaches the other device")
+	c.sign_out()
+	App.erase_everything()
+	main.show_screen("title")
+	App.add_xp(3)
+	await _sign_in()
+	ok(App.profile.xp == 12, "erasing while signed out leaves the copy in Drive alone: %d" % App.profile.xp)
+
+	# a stranger's answer, a cancelled sign-in, access withdrawn, signing out
+	App.new_season(5)
+	await c.sync()
+	var had: int = App.profile.xp
+	await _ask("/test/withdraw")
+	App.add_xp(7)
+	ok(not await c.sync() and not c.signed_in() and App.profile.xp == had + 7, "withdrawn access signs out and loses nothing")
+	var real := c.open_browser
+	c.open_browser = func(_u): pass
+	c.sign_in()
+	var g := _google
+	_google = "http://127.0.0.1:%d" % c._server.get_local_port()
+	await _ask("/?code=evil&state=guess")
+	ok(c.signing_in() and not c.signed_in(), "an answer without our own state is ignored")
+	await _ask("/?error=access_denied&state=" + c._state)
+	ok(not c.signing_in() and c.note.contains("cancelled"), "cancelling is noticed")
+	_google = g
+	c.open_browser = real
+	ok(await _sign_in(), "signs in once more")
+	ok(await c.delete_copy() and (await _ask("/test/stats")).files == 0.0, "the copy in Drive can be deleted")
+	c.sign_out()
+	ok(not FileAccess.file_exists(Cloud.KEEP) and c._refresh == "" and c._access == "", "signing out forgets the login on this device")
+	st = await _ask("/test/stats")
+	ok(st.wrong.is_empty(), "every request was well formed: %s" % [st.wrong])
+	OS.kill(pid)
 
 # --- the real thing: opens a market over the network. Not part of tools/test.sh.
 

@@ -11,6 +11,7 @@ signal season_ended
 signal joining(done: int, total: int)  ## a live market is being fetched for the first time
 signal joined(key: String)
 signal join_failed(why: String)
+signal adopted                         ## progress from another device has arrived
 signal linked                          ## the state of the price connection changed
 
 const SAVE_PATH := "user://tickerton.save"
@@ -46,9 +47,11 @@ var last_speed := 1
 var skipping := false
 var time_allowed := true  ## screens such as lessons stop the clock
 var profile := {}
-var places := {}          ## "town", "nse", "bse", "us" -> [market, book]
+var places := {}          ## "town", "nse", "bse", "us" -> [market, book, when the player last did something there]
 var place := "town"
 var feed: Feed
+var cloud: Cloud
+var device := ""          ## tells this device's XP from another's when they are added up
 var watching := ""        ## symbol of the live share on screen
 var trouble := ""         ## why prices are not arriving, if they are not
 var _join := {}
@@ -67,11 +70,17 @@ func _ready() -> void:
 	feed.accounts.connect(_on_accounts)
 	feed.failed.connect(_on_failed)
 	load_game()
+	if device == "":
+		device = Cloud._random().left(12)
 	apply_settings()
+	cloud = Cloud.new()
+	add_child(cloud)
+	get_tree().auto_accept_quit = false
+	cloud.sync()
 
 
 func _fresh_profile() -> Dictionary:
-	return {"xp": 0, "lessons": {}, "quests": {}, "best": {}, "seasons": [], "seen": {}, "looked": [], "intro": false, "exchange": "", "place": "town",
+	return {"xp": 0, "lessons": {}, "quests": {}, "best": {}, "seasons": [], "seen": {}, "looked": [], "intro": false, "exchange": "", "place": "town", "xp_by": {}, "closed": {}, "lives": {Cloud._random().left(12): true}, "dead": {},
 		"settings": {"sound": true, "color_blind": false, "calm": false}}
 
 
@@ -88,6 +97,8 @@ func new_season(seed_value: int = 0, exchange: String = "") -> void:
 	if seed_value == 0:
 		seed_value = randi_range(1, 0x7fffffff)
 	set_season(Market.start(seed_value, profile.seasons.size() + 1, exchange), null)
+	if profile.intro:
+		touch()
 	profile.looked = []
 	save_game()
 
@@ -97,7 +108,7 @@ func set_season(m: Market, state) -> void:
 
 
 func _settle(key: String, m: Market, b: Portfolio) -> void:
-	places[key] = [m, b]
+	places[key] = [m, b, 1]  # untouched, so it never wins from an account that was really played
 	place = key
 	market = m
 	book = b
@@ -107,6 +118,11 @@ func _settle(key: String, m: Market, b: Portfolio) -> void:
 	book.order_filled.connect(func(t, good): toast.emit(t, "good" if good else "bad"))
 	speed = 0
 	skipping = false
+
+
+## The player did something here, which makes this the copy to keep on every device.
+func touch() -> void:
+	places[place][2] = clock()
 
 
 ## Go to a market that is already open. Returns false if it has to be fetched first.
@@ -154,6 +170,7 @@ func join(key: String) -> void:
 ## Drop a live account and its history.
 func close_place(key: String) -> void:
 	places.erase(key)
+	profile.closed[key] = clock()
 	if not enter("town"):
 		new_season()
 	save_game()
@@ -177,6 +194,8 @@ func _step_join() -> void:
 	set_speed(0)
 	var m := LiveMarket.begin(j.key, j.quotes, j.books, clock())
 	_settle(j.key, m, LiveBook.open_live(m))
+	if profile.closed.has(j.key):
+		touch()
 	profile.exchange = j.key
 	profile.place = j.key
 	save_game()
@@ -254,6 +273,7 @@ func _poll(delta: float) -> void:
 func order(o: Dictionary) -> String:
 	var got: String = book.order(o, clock())
 	if got != "refused":
+		touch()
 		Sfx.play(o.side)
 		if o.side == "buy":
 			quest("buy")
@@ -290,6 +310,7 @@ func _process(delta: float) -> void:
 func advance() -> void:
 	market.step_day()
 	book.end_of_day()
+	touch()
 	if market.day() % Biz.DAYS_Q == 0:
 		if book.s.dividends > 0.0:
 			quest("dividend")
@@ -341,6 +362,7 @@ func _on_news(n: Dictionary) -> void:
 func buy(id: int, n: int, reason: String, checks: Array, stop: float, goal: float) -> bool:
 	if not book.buy(id, n, reason, checks, stop, goal):
 		return false
+	touch()
 	Sfx.play("buy")
 	quest("buy")
 	if stop > 0.0:
@@ -355,6 +377,7 @@ func buy(id: int, n: int, reason: String, checks: Array, stop: float, goal: floa
 func sell(id: int, n: int) -> bool:
 	if not book.sell(id, n):
 		return false
+	touch()
 	Sfx.play("sell")
 	changed.emit()
 	save_game()
@@ -387,6 +410,7 @@ func open_quests() -> Array:
 
 func add_xp(n: int) -> void:
 	var before := rank()
+	profile.xp_by[device] = int(profile.xp_by.get(device, 0)) + n
 	profile.xp += n
 	if rank() != before:
 		Sfx.play("win")
@@ -422,11 +446,34 @@ func best(game: String, score: int) -> bool:
 
 # --- saving ---
 
-func save_game() -> void:
-	var data := {"version": SAVE_VERSION, "profile": profile}
-	data.places = {}
+func _data() -> Dictionary:
+	var data := {"version": SAVE_VERSION, "profile": profile, "places": {}}
 	for k in places:
-		data.places[k] = {"market": places[k][0].s, "rng": places[k][0].rng.state, "book": places[k][1].s}
+		data.places[k] = {"market": places[k][0].s, "rng": places[k][0].rng.state, "book": places[k][1].s, "touched": places[k][2]}
+	return data
+
+
+## A copy that no longer changes while the game goes on.
+func snapshot() -> Dictionary:
+	return bytes_to_var(var_to_bytes(_data()))
+
+
+## Go on from a copy that holds this device's progress and another's.
+func adopt(d: Dictionary) -> void:
+	set_speed(0)
+	profile = _fresh_profile()
+	profile.merge(d.profile, true)
+	places = {}
+	market = null
+	book = null
+	_open_places(d.places)
+	save_game()
+	adopted.emit()
+
+
+func save_game() -> void:
+	var data := _data()
+	data.device = device
 	var tmp := SAVE_PATH + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -435,6 +482,8 @@ func save_game() -> void:
 	f.store_var(data)
 	f.close()
 	DirAccess.rename_absolute(tmp, SAVE_PATH)
+	if cloud:
+		cloud.soon()
 
 
 func load_game() -> void:
@@ -447,31 +496,63 @@ func load_game() -> void:
 	if not (data is Dictionary) or data.get("version", 0) != SAVE_VERSION:
 		return
 	profile.merge(data.profile, true)
-	for k in data.places:
-		var x: Dictionary = data.places[k]
+	device = data.get("device", device)
+	_open_places(data.places)
+
+
+func _open_places(from: Dictionary) -> void:
+	for k in from:
+		var x: Dictionary = from[k]
 		if k == "town":
 			set_season(Market.restore(x.market, x.rng), x.book)
 		else:
 			var m := LiveMarket.resume(x.market)
 			_settle(k, m, LiveBook.resume(m, x.book))
+		places[k][2] = x.touched
 	if not enter(profile.place):
 		enter("town")
 
 
 func erase_everything() -> void:
+	# Signed in, this reaches the copy in Drive and the other devices. Signed out, it is only about
+	# this device, and signing in later brings back what Drive has.
+	var ended: Dictionary = profile.dead.merged(profile.lives) if cloud and cloud.signed_in() else {}
 	profile = _fresh_profile()
+	profile.dead = ended
+	device = Cloud._random().left(12)
 	places = {}
 	place = "town"
 	market = null
 	book = null
-	DirAccess.remove_absolute(SAVE_PATH)
 	apply_settings()
+	save_game()
+	if cloud:
+		cloud.sync()
 
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_GO_BACK_REQUEST]:
 		save_game()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_leave()
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		poll_now()
+		cloud.sync()
+	if what == NOTIFICATION_APPLICATION_PAUSED and cloud:
+		cloud.sync()
 	if what == NOTIFICATION_APPLICATION_PAUSED and speed > 0:
 		set_speed(0)
+
+
+## Give the last changes a few seconds to reach Google Drive before the window closes.
+func _leave() -> void:
+	if cloud and cloud.signed_in():
+		var late := get_tree().create_timer(4.0)
+		var done := [false]
+		var send := func():
+			await cloud.sync()
+			done[0] = true
+		send.call()
+		while not done[0] and late.time_left > 0.0:
+			await get_tree().process_frame
+	get_tree().quit()

@@ -98,6 +98,7 @@ func _waiting(i: int) -> Control:
 	row.add_child(Kit.label("%s %d %s at the next opening price" % ["Buy" if o.side == "buy" else "Sell", o.n, App.book.title(o.id)], 16, Kit.INK, "semi", true))
 	row.add_child(Kit.button("Cancel", "plain", "", func():
 		App.book.cancel(i)
+		App.touch()
 		App.save_game()
 		_fill()))
 	c[1].add_child(row)

@@ -1,0 +1,10 @@
+; Copy this file to google.cfg and fill it in to turn on Google sign-in. See docs/google-sign-in.md.
+; google.cfg stays out of git.
+
+[desktop]
+client_id=""
+client_secret=""
+
+[android]
+; Needs an "Android" client in the same Google Cloud project. Nothing to paste here.
+enabled=false

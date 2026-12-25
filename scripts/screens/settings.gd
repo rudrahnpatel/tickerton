@@ -3,6 +3,8 @@ class_name Settings
 static func open(main: Main) -> void:
 	var col := main.open_sheet("Settings")
 	var s: Dictionary = App.profile.settings
+	if App.cloud.available():
+		col.add_child(CloudCard.new())
 	for x in [["sound", "Sound effects", ""], ["color_blind", "Colour-blind palette", "Gains in blue, losses in orange."], ["calm", "Calm mode", "No moving crowd, clouds or fades."]]:
 		var c := Kit.card(Kit.CARD, 14, 2)
 		var row := Kit.hbox(10)
@@ -36,7 +38,7 @@ static func open(main: Main) -> void:
 				App.new_season()
 				main.show_screen("town"))))
 	col.add_child(Kit.button("Erase all progress", "plain", "x-circle", func():
-		_confirm(main, "Erase everything?", "This deletes your XP, lessons, scores and seasons on this device. It cannot be undone.", "Erase it all", func():
+		_confirm(main, "Erase everything?", "This deletes your XP, lessons, scores and accounts on this device%s. It cannot be undone." % (", in Google Drive, and on your other devices when they next sync" if App.cloud.signed_in() else ""), "Erase it all", func():
 			App.erase_everything()
 			main.show_screen("title"))))
 	col.add_child(Kit.label("Tickerton is a game and never places a real order. The practice town is invented. Live markets show real companies with data from Yahoo Finance, which can be late or wrong. The game is not connected with those companies, Yahoo or any exchange, and nothing here is financial advice.", 14, Kit.INK_SOFT, "body", true))
@@ -54,3 +56,52 @@ static func _confirm(main: Main, title: String, body: String, yes: String, act: 
 	foot.add_child(keep)
 	var col := main.open_sheet(title, true, foot)
 	col.add_child(Kit.label(body, 16, Kit.INK, "body", true))
+
+
+class CloudCard extends PanelContainer:
+	## Sign in with Google, and what it does and does not touch.
+	func _init() -> void:
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		add_theme_stylebox_override("panel", Kit.box(Kit.CARD, 16, 14))
+
+	func _ready() -> void:
+		App.cloud.changed.connect(_fill)
+		_fill()
+
+	func _fill() -> void:
+		Kit.clear(self)
+		var cl := App.cloud
+		var v := Kit.vbox(8)
+		add_child(v)
+		v.add_child(Kit.label("Play on all your devices", 17, Kit.INK, "bold", true))
+		if cl.signing_in():
+			v.add_child(Kit.label("Finish signing in in your browser, then come back here.", 15, Kit.INK, "body", true))
+			v.add_child(Kit.button("Cancel", "plain", "", cl.cancel))
+		elif cl.signed_in():
+			var when := "Syncing now" if cl.busy else ("Not synced yet" if cl.synced_at == 0 else "Last synced %s" % _ago(App.clock() - cl.synced_at))
+			v.add_child(Kit.label("%s\n%s" % [cl.who, when], 15, Kit.INK, "num", true))
+			var row := Kit.flow(8)
+			var now := Kit.button("Sync now", "primary", "arrows-clockwise", cl.sync)
+			now.disabled = cl.busy
+			row.add_child(now)
+			row.add_child(Kit.button("Sign out", "plain", "sign-out", cl.sign_out))
+			row.add_child(Kit.button("Delete the copy in Drive", "plain", "x-circle", _delete))
+			v.add_child(row)
+		else:
+			v.add_child(Kit.label("Sign in with Google to carry your XP, lessons and market accounts between phone and computer. They are kept in a private folder in your own Google Drive. The game cannot see your other files.", 15, Kit.INK, "body", true))
+			v.add_child(Kit.label("Lessons and XP from both devices are added together. For each market, the account you played most recently is kept.", 14, Kit.INK_SOFT, "body", true))
+			var go := Kit.button("Sign in with Google", "primary", "", cl.sign_in)
+			go.disabled = cl.busy
+			v.add_child(go)
+		if cl.note != "":
+			v.add_child(Kit.label(cl.note, 15, Kit.down(), "semi", true))
+
+	func _delete() -> void:
+		var cl := App.cloud
+		if await cl.delete_copy():
+			cl.sign_out()  # otherwise the next sync would put it straight back
+			cl.note = "The copy in Drive is gone and you are signed out. Your progress on this device is untouched."
+			cl.changed.emit()
+
+	static func _ago(s: int) -> String:
+		return "just now" if s < 90 else ("%d min ago" % (s / 60) if s < 5400 else ("%d hours ago" % (s / 3600) if s < 172800 else "%d days ago" % (s / 86400)))

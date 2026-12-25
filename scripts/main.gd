@@ -36,6 +36,7 @@ func _ready() -> void:
 	App.toast.connect(toast)
 	App.reported.connect(_on_report)
 	App.linked.connect(_fill_top)
+	App.adopted.connect(_on_adopted)
 	var beat := Timer.new()  # keeps the age of live prices honest
 	beat.wait_time = 5.0
 	beat.autostart = true
@@ -178,6 +179,18 @@ func _on_tick() -> void:
 	_fill_top()
 	if current:
 		current.tick()
+
+
+## Another device's progress has been joined in. Lessons and games in play are left alone.
+func _on_adopted() -> void:
+	if App.market == null or not App.profile.intro:
+		show_screen("title")
+	elif screen_name in ["title", "town", "company", "portfolio", "review", "academy", "practice"]:
+		var open_settings := sheet_open() and screen_name != "title"
+		show_screen(screen_name if screen_name in ["portfolio", "academy", "practice"] else "town")
+		if open_settings:
+			Settings.open(self)
+	toast("Your progress is up to date with your other devices.", "good")
 
 
 func _on_changed() -> void:

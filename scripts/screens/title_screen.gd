@@ -54,6 +54,8 @@ func _show_beat() -> void:
 	var row := Kit.hbox(10)
 	if _beat == 0:
 		row.add_child(Kit.button("Skip intro", "quiet", "", _done))
+		if App.cloud.available() and not App.cloud.signed_in():
+			c[1].add_child(Kit.button("I already play: sign in with Google", "plain", "sign-out", func(): Settings.open(main)))
 	else:
 		row.add_child(Kit.button("Back", "quiet", "", func():
 			_beat -= 1

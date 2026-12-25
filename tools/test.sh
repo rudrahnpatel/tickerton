@@ -5,7 +5,7 @@ run() { local n=$1; shift; ( export XDG_DATA_HOME=$(mktemp -d); S=$SECONDS; time
 run compile res://tests/check_all.tscn
 run books -s tests/sim_probe.gd
 run live -s tests/live_probe.gd
-for p in lessons games; do run play-$p res://tests/play.tscn -- $p; done
+for p in lessons games cloud; do run play-$p res://tests/play.tscn -- $p; done
 for k in nse bse us; do run live-$k res://tests/play.tscn -- live $k; done
 for i in 0 1 2; do run screens-$i res://tests/play.tscn -- screens $i; done
 for r in '1 3' '4 6' '7 8'; do run season-${r// /-} res://tests/play.tscn -- season $r; done

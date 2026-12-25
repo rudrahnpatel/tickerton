@@ -137,7 +137,7 @@ func _place() -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_visible_in_tree():
+	if not is_visible_in_tree() or App.market == null:
 		return
 	var calm: bool = App.profile.settings.calm
 	if not calm:

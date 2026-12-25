@@ -7,7 +7,7 @@ func build() -> void:
 	var live := App.market.is_live()
 	if not live and not App.market.s.get("graded", false):
 		App.market.s.graded = true
-		App.profile.seasons.append({"you": g.you, "fund": g.fund, "letter": g.letter, "total": g.total})
+		App.profile.seasons.append({"you": g.you, "fund": g.fund, "letter": g.letter, "total": g.total, "at": App.clock()})
 		App.quest("season")
 		if g.you > g.fund and g.entries.size() > 0:
 			App.quest("beat")
