@@ -22,7 +22,7 @@ func build() -> void:
 		_slips = args.slips
 		_right = args.right
 	else:
-		_queue = Lessons.ALL[id].steps.duplicate()
+		_queue = Fmt.local_all(Lessons.ALL[id].steps)
 		_total = _queue.size()
 	var bg := ColorRect.new()
 	bg.color = Kit.PAPER

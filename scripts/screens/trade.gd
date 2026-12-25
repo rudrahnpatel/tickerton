@@ -7,11 +7,16 @@ static func buy(main: Main, id: int) -> void:
 	var book := App.book
 	var price := market.price(id)
 	var top := book.max_shares(id)
-	var name: String = "Town Fund" if id < 0 else Companies.LIST[id].name
+	var name: String = App.book.title(id)
 	if top < 1:
 		var c0 := main.open_sheet("Not enough cash")
 		c0.add_child(Kit.speech("bear", "calm", "One share costs %s and you have %s. Sell something first, or wait for a dividend." % [Fmt.price(price), Fmt.price(book.s.cash)]))
 		return
+	if book.locked(id) > 0:
+		main.open_sheet("Nobody is selling").add_child(Kit.speech("bear", "calm", "%s has risen as far as the exchange allows in one day. At this price nobody wants to sell. Try again tomorrow." % name))
+		return
+	var live := market is LiveMarket
+	var shut: bool = live and not market.is_trading(id, App.clock())
 	var m := {} if id < 0 else Analysis.measure(market.s.companies[id], price)
 	var st := {"n": clampi(int(book.worth() * 0.12 / price), 1, top), "reason": "", "stop": 0.0, "checks": []}
 	var go := Kit.button("Buy", "primary")
@@ -37,12 +42,15 @@ static func buy(main: Main, id: int) -> void:
 	a[1].add_child(row)
 	a[1].add_child(slider)
 	var cost := Leader.make("Cost", "")
-	var fee := Leader.make("Broker's fee", "")
+	var fee := Leader.make("Taxes and charges", "")
+	var split := Kit.label("", 14, Kit.INK_SOFT, "num", true)
 	var part := Leader.make("Share of all your money", "")
 	var warn := Kit.label("", 15, Kit.down(), "semi", true)
-	for x in [cost, fee, part, warn]:
+	for x in [cost, fee, split, part, warn]:
 		a[1].add_child(x)
 	col.add_child(a[0])
+	if shut:
+		col.add_child(Kit.speech("bear", "calm", "The exchange is shut. Your order will wait and fill at the next opening price, which may be higher or lower than this."))
 
 	# reason
 	var why := Kit.vbox(8)
@@ -74,12 +82,14 @@ static func buy(main: Main, id: int) -> void:
 		var total: float = st.n * price
 		count.text = "%d share%s" % [st.n, "" if st.n == 1 else "s"]
 		cost.set_right(Fmt.price(total))
-		fee.set_right(Fmt.price(Portfolio.fee(total)))
+		fee.set_right(Fmt.price(App.book.fee(id, st.n, false)))
+		split.text = _parts(total, st.n, false, id < 0)
+		split.visible = split.text != ""
 		var w: float = (book.shares(id) * price + total) / book.worth()
 		part.set_right(Fmt.pct(w), Kit.down() if w > 0.25 and id >= 0 else Kit.INK)
 		warn.visible = w > 0.25 and id >= 0
 		warn.text = "More than a quarter of your money in one company. If you are wrong, it will hurt."
-		go.text = "Buy %d for %s" % [st.n, Fmt.price(total + Portfolio.fee(total))]
+		go.text = ("Order %d for about %s" if shut else "Buy %d for %s") % [st.n, Fmt.price(total + App.book.fee(id, st.n, false))]
 		go.disabled = id >= 0 and st.reason == ""
 		if go.disabled:
 			go.text = "Pick a reason to buy"
@@ -126,18 +136,42 @@ static func buy(main: Main, id: int) -> void:
 		col.add_child(stops)
 	paint.call()
 	go.pressed.connect(func():
+		if live:
+			_tell(main, App.order({"id": id, "side": "buy", "n": st.n, "reason": "fund" if id < 0 else st.reason, "checks": st.checks, "stop": st.stop}), "Bought %d %s" % [st.n, name])
+			return
 		var stop: float = price * (1.0 - st.stop) if st.stop > 0.0 else 0.0
 		if App.buy(id, st.n, "fund" if id < 0 else st.reason, st.checks, stop, 0.0):
 			main.close_sheet()
 			main.toast("Bought %d %s at %s" % [st.n, name, Fmt.price(price)], "good"))
 
 
+## What became of an order on a live market.
+static func _tell(main: Main, got: String, done: String) -> void:
+	main.close_sheet()
+	match got:
+		"filled": main.toast(done, "good")
+		"waiting": main.toast("Order placed. It fills when the exchange opens.", "good")
+		_: main.toast("The order was refused. The price may have moved past your cash.", "bad")
+
+
+static func _parts(total: float, n: int, selling: bool, fund: bool) -> String:
+	return ", ".join(Exchange.costs(total, n, selling, fund).filter(func(x): return x[1] >= 0.005).map(func(x): return "%s %s" % [x[0], Fmt.price(x[1])]))
+
+
 static func sell(main: Main, id: int) -> void:
 	App.set_speed(0)
 	var book := App.book
+	if book.locked(id) < 0:
+		main.open_sheet("Nobody is buying").add_child(Kit.speech("bear", "worried", "%s has fallen as far as the exchange allows in one day. At this price nobody wants to buy. You are stuck until it opens up." % book.title(id)))
+		return
+	var live := App.market is LiveMarket
+	var shut: bool = live and not App.market.is_trading(id, App.clock())
 	var price := App.market.price(id)
-	var have := book.shares(id)
-	var name: String = "Town Fund" if id < 0 else Companies.LIST[id].name
+	var have: int = book.shares(id) - (book.promised(id) if live else 0)
+	if have < 1:
+		main.toast("All your shares are already in waiting sell orders.", "bad")
+		return
+	var name: String = App.book.title(id)
 	var h: Dictionary = book.s.holdings[id]
 	var st := {"n": have}
 	var go := Kit.button("Sell", "primary")
@@ -160,21 +194,26 @@ static func sell(main: Main, id: int) -> void:
 	row.add_child(Kit.icon_button("plus", "plain", "One more", func(): slider.value += 1))
 	a[1].add_child(row)
 	a[1].add_child(slider)
-	var get_line := Leader.make("You get, after the fee", "")
+	var get_line := Leader.make("You get, after charges", "")
 	var gain_line := Leader.make("Gain or loss", "")
 	a[1].add_child(Leader.make("You paid, on average", Fmt.price(h.cost)))
 	a[1].add_child(Leader.make("Price now", Fmt.price(price)))
 	a[1].add_child(get_line)
 	a[1].add_child(gain_line)
+	var split := Kit.label("", 14, Kit.INK_SOFT, "num", true)
+	a[1].add_child(split)
 	col.add_child(a[0])
+	if shut:
+		col.add_child(Kit.speech("bear", "calm", "The exchange is shut. Your order will wait and fill at the next opening price, which may be higher or lower than this."))
 	var paint := func():
 		var total: float = st.n * price
-		var f := minf(Portfolio.fee(total), total)
+		var f := minf(book.fee(id, st.n, true), total)
 		var gain: float = st.n * (price - h.cost) - f
 		count.text = "%d of %d" % [st.n, have]
 		get_line.set_right(Fmt.price(total - f))
+		split.text = _parts(total, st.n, true, id < 0)
 		gain_line.set_right("%s (%s)" % [Fmt.signed_cash(gain), Fmt.signed_pct(price / h.cost - 1.0, 1)], Kit.tone(gain))
-		go.text = "Sell %d for %s" % [st.n, Fmt.price(total - f)]
+		go.text = ("Order: sell %d for about %s" if shut else "Sell %d for %s") % [st.n, Fmt.price(total - f)]
 	slider.value_changed.connect(func(v):
 		st.n = clampi(int(v), 1, have)
 		paint.call())
@@ -196,6 +235,9 @@ static func sell(main: Main, id: int) -> void:
 			c[1].add_child(Kit.label("If the reason still holds, a falling price alone is no reason to sell." if ok >= 2 else "The reason you bought has gone. That is a good reason to sell, at a gain or a loss.", 16, Kit.INK, "semi", true))
 			col.add_child(c[0])
 	go.pressed.connect(func():
+		if live:
+			_tell(main, App.order({"id": id, "side": "sell", "n": st.n, "reason": "", "checks": [], "stop": 0.0}), "Sold %d %s" % [st.n, name])
+			return
 		if App.sell(id, st.n):
 			main.close_sheet()
 			main.toast("Sold %d %s at %s" % [st.n, name, Fmt.price(price)], "good"))

@@ -4,11 +4,6 @@ extends RefCounted
 
 signal order_filled(text: String, good: bool)
 
-const START_CASH := 10000.0
-const FEE_RATE := 0.0025
-const FEE_MIN := 1.0
-const SAVINGS_RATE := 0.02
-
 var s := {}
 var market: Market
 
@@ -17,8 +12,8 @@ static func open(m: Market) -> Portfolio:
 	var p := Portfolio.new()
 	p.market = m
 	p.s = {
-		"cash": START_CASH, "holdings": {}, "journal": [], "sales": [], "fees": 0.0, "interest": 0.0,
-		"dividends": 0.0, "worth": PackedFloat32Array([START_CASH]), "crowd": 0.0, "crowd_days": 0,
+		"cash": Exchange.now.start, "holdings": {}, "journal": [], "sales": [], "fees": 0.0, "interest": 0.0,
+		"dividends": 0.0, "worth": PackedFloat32Array([Exchange.now.start]), "crowd": 0.0, "crowd_days": 0,
 	}
 	return p
 
@@ -30,8 +25,14 @@ static func restore(m: Market, state: Dictionary) -> Portfolio:
 	return p
 
 
-static func fee(amount: float) -> float:
-	return maxf(FEE_MIN, amount * FEE_RATE)
+## What the trade costs on top: broker, exchange and taxes on the trade itself.
+func fee(id: int, n: int, selling: bool, at: float = 0.0) -> float:
+	return Exchange.cost(n * (at if at > 0.0 else market.price(id)), n, selling, id == Market.FUND)
+
+
+## -1 when nobody will buy today, 1 when nobody will sell, else 0.
+func locked(id: int) -> int:
+	return 0 if id < 0 else market.s.companies[id].lock
 
 
 func worth() -> float:
@@ -41,14 +42,23 @@ func worth() -> float:
 	return t
 
 
+## What the index fund was worth on each day that `s.worth` was recorded.
+func fund_track() -> PackedFloat32Array:
+	return market.s.fund.slice(Market.PRE_DAYS)
+
+
+func title(id: int) -> String:
+	return "Town Fund" if id < 0 else Companies.now[id].name
+
+
 func shares(id: int) -> int:
 	return s.holdings[id].shares if s.holdings.has(id) else 0
 
 
 func max_shares(id: int) -> int:
 	var p := market.price(id)
-	var n := int(s.cash / (p * (1.0 + FEE_RATE)))
-	while n > 0 and n * p + fee(n * p) > s.cash:
+	var n := int(s.cash / p)
+	while n > 0 and n * p + fee(id, n, false) > s.cash:
 		n -= 1
 	return n
 
@@ -61,8 +71,8 @@ func weight(id: int) -> float:
 func buy(id: int, n: int, reason: String, checks: Array, stop: float = 0.0, goal: float = 0.0) -> bool:
 	var p := market.price(id)
 	var cost := n * p
-	var f := fee(cost)
-	if n <= 0 or cost + f > s.cash + 0.001 or (id >= 0 and market.s.companies[id].bust):
+	var f := fee(id, n, false)
+	if n <= 0 or cost + f > s.cash + 0.001 or locked(id) > 0 or (id >= 0 and market.s.companies[id].bust):
 		return false
 	s.cash -= cost + f
 	s.fees += f
@@ -79,15 +89,15 @@ func buy(id: int, n: int, reason: String, checks: Array, stop: float = 0.0, goal
 
 
 func sell(id: int, n: int, why: String = "you", at: float = 0.0) -> bool:
-	if n <= 0 or n > shares(id):
+	if n <= 0 or n > shares(id) or locked(id) < 0:
 		return false
 	var p := at if at > 0.0 else market.price(id)
 	var h: Dictionary = s.holdings[id]
-	var f := minf(fee(n * p), n * p)
+	var f := minf(fee(id, n, true, p), n * p)
 	s.cash += n * p - f
 	s.fees += f
-	s.sales.append({"day": market.day(), "id": id, "n": n, "price": p, "gain": n * (p - h.cost) - f, "why": why})
 	h.shares -= n
+	var lots := []
 	var left := n
 	for j in s.journal:  # first in, first out
 		if j.id == id and left > 0 and j.n > j.sold:
@@ -95,6 +105,8 @@ func sell(id: int, n: int, why: String = "you", at: float = 0.0) -> bool:
 			j.sold += k
 			j.got += k * p
 			left -= k
+			lots.append([market.day() - j.day, k * (p - j.price)])
+	s.sales.append({"day": market.day(), "id": id, "n": n, "price": p, "gain": n * (p - h.cost) - f, "why": why, "lots": lots})
 	if h.shares == 0:
 		s.holdings.erase(id)
 	return true
@@ -108,7 +120,7 @@ func set_exits(id: int, stop: float, goal: float) -> void:
 
 ## Call once after every market day.
 func end_of_day() -> void:
-	var interest: float = s.cash * SAVINGS_RATE / Biz.DAYS_Y
+	var interest: float = s.cash * Exchange.now.savings / Biz.DAYS_Y
 	s.cash += interest
 	s.interest += interest
 	var reporting: bool = market.day() % Biz.DAYS_Q == 0
@@ -125,8 +137,12 @@ func end_of_day() -> void:
 			for j in s.journal:
 				if j.id == id:
 					j.divs += c.last_div * (j.n - j.sold)
-		var name: String = Companies.LIST[id].name
-		if h.stop > 0.0 and c.l[-1] <= h.stop:
+		var name: String = Companies.now[id].name
+		if c.lock < 0 and h.stop > 0.0 and c.l[-1] <= h.stop:
+			if not h.get("stuck", false):
+				h.stuck = true
+				order_filled.emit("Your stop on %s is stuck: nobody is buying at the lower limit" % name, false)
+		elif h.stop > 0.0 and c.l[-1] <= h.stop:
 			# A gap down fills at the open, below the stop. Stops limit losses, they do not cap them.
 			var at := minf(h.stop, c.o[-1])
 			var gain: float = (at - h.cost) * h.shares

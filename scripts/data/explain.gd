@@ -7,7 +7,7 @@ const INCOME := [
 	["cogs", "Cost of goods", -1, false, "What it cost to make the things that were sold: flour, steel, server time.", "If it grows faster than sales, the company is losing its grip on prices or costs."],
 	["gross", "Gross profit", 1, true, "Sales minus the cost of making the goods.", "A thick slice here leaves room for everything else."],
 	["opex", "Running costs", -1, false, "Wages, rent, advertising, research, head office.", "Good companies let sales grow faster than this line."],
-	["da", "Wear and tear", -1, false, "Depreciation. A machine bought for ten years is charged a bit each year. No cash leaves today.", "Real money was spent earlier, or will be when the machine is replaced."],
+	["wear", "Wear and tear", -1, false, "Depreciation. A machine bought for ten years is charged a bit each year. No cash leaves today.", "Real money was spent earlier, or will be when the machine is replaced."],
 	["ebit", "Operating profit", 1, true, "What the business itself earns, before lenders and the tax office are paid.", "The best single line for judging the business. Compare it with sales to get the operating margin."],
 	["interest", "Interest", -1, false, "The price of borrowed money.", "If this eats more than a third of operating profit, the lenders are running the show."],
 	["one_off", "One-off losses", -1, false, "Unusual charges, such as writing off money that will never be collected.", "Once is bad luck. Every year is a habit."],
@@ -19,9 +19,11 @@ const BALANCE := [
 	["recv", "Owed by customers", 1, false, "Receivables: things sold but not yet paid for.", "It should grow about as fast as sales. If it races ahead, some of those sales may never turn into money."],
 	["inv", "Stock on shelves", 1, false, "Inventory: goods made but not yet sold.", "Piling up faster than sales means customers are losing interest."],
 	["fixed", "Buildings and machines", 1, false, "Things bought to be used for years.", "Heavy industries need a lot of this just to stand still."],
+	["rest", "Everything else it has", 1, false, "Investments, brands bought with other companies, tax credits and more.", "A big number here is worth a look in the company's own annual report."],
 	["assets", "Everything it has", 1, true, "Total assets. All the lines above added together.", "Always equals what it owes plus what the owners have."],
 	["pay", "Owed to suppliers", 1, false, "Payables: bills it has not paid yet.", "Suppliers lending you money for free is handy, until they stop."],
 	["debt", "Loans", 1, false, "Money borrowed from banks and bond holders. It has to be paid back whatever happens.", "Compare it with operating profit: how many years of profit would clear it?"],
+	["owe", "Everything else it owes", 1, false, "Unpaid tax, pensions, customers' deposits, and other owners' part of shared businesses.", "Not all of it is debt, but all of it comes before you."],
 	["equity", "Owners' share", 1, true, "Equity: what would be left for shareholders if everything were sold and every debt paid.", "Growing equity without selling new shares means the company is building real wealth."],
 ]
 const CASHFLOW := [
@@ -30,12 +32,14 @@ const CASHFLOW := [
 	["d_recv", "More owed by customers", -1, false, "Sales that were counted as profit but not paid for yet.", "A big negative number every year is a warning: the profits are not arriving."],
 	["d_inv", "More stock on shelves", -1, false, "Cash spent making goods that have not sold.", "Fine for a growing shop. Worrying if sales are flat."],
 	["d_pay", "More owed to suppliers", 1, false, "Bills not paid yet, so the cash is still here.", "Helps this year, reverses later."],
+	["cf_rest", "Other adjustments", 1, false, "Everything else that separates profit from cash, such as tax timing.", "If this is the biggest line on the page, read the company's own notes."],
 	["cfo", "Cash from operations", 1, true, "The cash the everyday business really brought in.", "Over time it should be at least as big as net profit. If not, find out why."],
 	["capex", "New buildings and machines", -1, false, "Capital expenditure: cash spent on things that last.", "Some of it only replaces what wore out. The rest is for growth."],
 	["fcf", "Free cash flow", 1, true, "Cash left after keeping the business running and growing. It can pay dividends, clear debt or pile up.", "This is what a share is ultimately worth: a claim on future free cash."],
 	["div", "Dividends paid", -1, false, "Cash handed to shareholders.", "Safe when it is comfortably smaller than free cash flow."],
 	["stock", "Shares sold (bought back)", 1, false, "Positive: it sold new shares to raise cash. In brackets: it bought its own shares.", "Selling shares every year thins your slice. Buying them back thickens it."],
 	["d_debt", "New loans (repaid)", 1, false, "Positive: it borrowed more. In brackets: it paid debt back.", "Borrowing to build can be fine. Borrowing to pay dividends is not."],
+	["fin_rest", "Other cash in or out", 1, false, "Buying other companies, investments, lease payments and currency changes.", "Large swings here usually mean a takeover or money moved into savings."],
 	["d_cash", "Change in cash", 1, true, "All the lines added up: how much the bank balance moved.", "It matches the change in Cash on the balance sheet, to the cent."],
 ]
 
@@ -112,7 +116,7 @@ static func sum(k: String, m: Dictionary) -> String:
 		"cover": return "Operating profit %s ÷ interest %s" % [Fmt.money_m(y.ebit), Fmt.money_m(y.interest)]
 		"cash_conv": return "Cash from operations %s ÷ net profit %s" % [Fmt.money_m(y.cfo), Fmt.money_m(y.ni)]
 		"recv_growth": return "Owed by customers %s, a year earlier %s" % [Fmt.money_m(y.recv), Fmt.money_m(p.recv)]
-		"dilution": return "%s shares, a year earlier %s" % [Fmt.money_m(y.shares).replace("$", ""), Fmt.money_m(p.shares).replace("$", "")]
+		"dilution": return "%s shares, a year earlier %s" % [Fmt.count_m(y.shares), Fmt.count_m(p.shares)]
 	return ""
 
 

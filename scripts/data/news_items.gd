@@ -66,5 +66,8 @@ const VERDICT := {
 	"noise": "Looking back: this moved the mood, not the business. The effect faded within weeks.",
 	"signal": "Looking back: this changed what the company earns, so the value moved too.",
 	"hint": "Looking back: this was a clue about the company's real condition.",
+	"live": "",
+	"halt": "Looking back: a halt stops the clock, not the fall. It buys time to think instead of panic.",
+	"limit": "Looking back: the limit did not change where the price was going. It only made the trip slower, with the door shut.",
 	"macro": "Looking back: the whole town moved together. It said little about any one company.",
 }

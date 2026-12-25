@@ -59,7 +59,7 @@ func _deal() -> void:
 		var b := Kit.box(Color(info.color).lerp(Color.WHITE, 0.5), 11, 9)
 		p.add_theme_stylebox_override("panel", b)
 		var v := Kit.vbox(4)
-		var pic := Kit.badge(_pair[i].id, 58)
+		var pic := Kit.badge(0, 58, Companies.LIST[_pair[i].id])
 		pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		v.add_child(pic)
 		var n := Kit.label(info.name, 16, Kit.INK, "bold", true)

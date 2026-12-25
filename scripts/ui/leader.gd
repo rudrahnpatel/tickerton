@@ -12,7 +12,7 @@ var size_px := 16
 
 static func make(l: String, r: String, color: Color = Kit.INK, is_bold: bool = false, px: int = 16) -> Leader:
 	var x := Leader.new()
-	x.left = l
+	x.left = Fmt.local(l)
 	x.right = r
 	x.right_color = color
 	x.bold = is_bold

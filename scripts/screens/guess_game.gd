@@ -25,7 +25,7 @@ func _deal() -> void:
 	var info: Dictionary = Companies.LIST[id]
 	var c := Kit.card(Kit.CARD, 16, 8)
 	var h := Kit.hbox(12)
-	h.add_child(Kit.badge(id, 60))
+	h.add_child(Kit.badge(0, 60, info))
 	h.add_child(Kit.sign_text(info.name, 20))
 	c[1].add_child(h)
 	c[1].add_child(Leader.make("Profit per share", Fmt.price(eps), Kit.INK, true, 18))

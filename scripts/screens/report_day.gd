@@ -33,7 +33,7 @@ static func open(main: Main, q: int) -> void:
 
 
 static func _surprises() -> Array:
-	var ids := range(Companies.LIST.size())
+	var ids := range(Companies.now.size())
 	ids.sort_custom(func(a, b): return absf(App.market.change(a, 60)) > absf(App.market.change(b, 60)))
 	return ids.slice(0, 3)
 
@@ -46,7 +46,7 @@ static func _line(main: Main, id: int) -> Control:
 	var row := Kit.hbox(11)
 	row.add_child(Kit.badge(id, 46))
 	var v := Kit.vbox(3)
-	v.add_child(Kit.label(Companies.LIST[id].name, 17, Kit.INK, "bold"))
+	v.add_child(Kit.label(Companies.now[id].name, 17, Kit.INK, "bold"))
 	if c.bust:
 		v.add_child(Kit.label("Closed down. The shares are worthless.", 15, Kit.down(), "semi", true))
 		row.add_child(v)

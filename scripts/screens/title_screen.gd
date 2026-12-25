@@ -5,7 +5,7 @@ extends Screen
 const BEATS := [
 	["bull", "happy", "Welcome to Tickerton! Every building on this street is a company, and you can own a piece of any of them."],
 	["bear", "calm", "I'm Bea. He's Bo. He sees the bright side, I read the small print. Listen to both of us, then check the numbers yourself."],
-	["bull", "calm", "You start with $10,000 of pretend money and three years. Growing companies add floors. Struggling ones get scaffolding and dark windows."],
+	["bull", "calm", "Practise in this invented town, where three years pass in minutes. Or trade real companies on the NSE, the BSE or in the US, at real prices, with pretend money."],
 	["bear", "happy", "Prices follow moods for weeks and businesses for years. Your job is to tell the two apart. Ready?"],
 ]
 
@@ -76,6 +76,7 @@ func _done() -> void:
 	App.profile.intro = true
 	App.save_game()
 	main.show_screen("town")
+	MarketPick.open(main)
 
 
 func back() -> bool:

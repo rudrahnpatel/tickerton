@@ -4,6 +4,9 @@ class_name Companies
 ## you have to read the reports rather than remember the answers.
 ## `types` lists the personalities that make sense for the trade.
 
+## The street being played: these twelve, or a live market's real companies.
+static var now: Array = LIST
+
 const LIST := [
 	{
 		"name": "Crumb & Co", "ticker": "CRMB", "trade": "Bakeries", "sales": 420.0, "color": "e8894a", "shape": "bakery",

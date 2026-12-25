@@ -16,6 +16,12 @@ var _quarter := -1
 func build() -> void:
 	_view = TownView.new()
 	_view.picked.connect(_pick)
+	var where := Kit.button("Practice town" if not App.market.is_live() else "%s live" % Exchange.now.name, "plain", "caret-down", func(): MarketPick.open(main))
+	where.tooltip_text = "Choose a market"
+	where.position = Vector2(10, 10)
+	where.add_theme_font_size_override("font_size", 15)
+	where.add_theme_constant_override("icon_max_width", 16)
+	_view.ready.connect(func(): _view.add_child(where))  # after the sky, so it is drawn on top
 	var bg := ColorRect.new()
 	bg.color = Kit.PAPER
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -117,7 +123,10 @@ func _fill_news() -> void:
 	var all: Array = App.market.s.news
 	_seen_news = all.size()
 	Kit.clear(_news)
-	_news.add_child(Kit.sign_text("Tickerton Times", 20))
+	_news.add_child(Kit.sign_text("Tickerton Times" if not App.market.is_live() else "New accounts", 20))
+	if all.is_empty() and App.market.is_live():
+		_news.add_child(Kit.label("When a company publishes its yearly accounts, you will be told here.", 15, Kit.INK_SOFT, "body", true))
+		return
 	if all.is_empty():
 		_news.add_child(Kit.label("No news yet. Press play to start the clock.", 15, Kit.INK_SOFT, "body", true))
 		return
@@ -138,7 +147,7 @@ static func news_card(n: Dictionary, m: Main, link: bool = true) -> Control:
 	v.add_child(Kit.label(n.title, 16, Kit.INK, "bold", true))
 	v.add_child(Kit.label(n.body, 15, Kit.INK_SOFT, "body", true))
 	var ago: int = App.market.day() - n.day
-	if ago > 45:
+	if ago > 45 and NewsItems.VERDICT[n.verdict] != "":
 		v.add_child(Kit.label(NewsItems.VERDICT[n.verdict], 15, Kit.SKY_DEEP, "semi", true))
 	row.add_child(v)
 	t[1].add_child(row)
@@ -151,7 +160,7 @@ func _fill_list() -> void:
 	Kit.clear(_list)
 	_rows.clear()
 	var sort: String = args.get("sort", "move")
-	var ids := range(Companies.LIST.size())
+	var ids := range(Companies.now.size())
 	var stats := {}
 	for id in ids:
 		stats[id] = Analysis.measure(App.market.s.companies[id], App.market.price(id))
@@ -171,11 +180,11 @@ func _row(id: int, m: Dictionary, sort: String) -> Control:
 	row.add_child(Kit.badge(id, 46))
 	var v := Kit.vbox(0)
 	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var name := Kit.label("Town Fund" if id < 0 else Companies.LIST[id].name, 17, Kit.INK, "bold")
+	var name := Kit.label(App.book.title(id), 17, Kit.INK, "bold")
 	name.clip_text = true
 	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	v.add_child(name)
-	var sub := "A slice of every company" if id < 0 else String(Companies.LIST[id].trade)
+	var sub := ("A slice of every company" if not App.market.is_live() else "A slice of the whole index") if id < 0 else String(Companies.now[id].trade)
 	if id >= 0 and not wide:
 		match sort:
 			"pe": sub = "P/E %s" % Fmt.ratio(m.pe) if is_finite(m.pe) else "Loss-making"
@@ -247,12 +256,16 @@ func _help() -> void:
 		v.add_child(Kit.label(x[2], 16, Kit.INK, "body", true))
 		row.add_child(v)
 		col.add_child(row)
+	if App.market.is_live():
+		col.add_child(Kit.label("The weather follows the real index: sunny after a good month, rain after a bad one.", 16, Kit.INK, "body", true))
+		col.add_child(Kit.button("How this market works", "plain", "info", func(): MarketPick.rules(main)))
+		return
 	col.add_child(Kit.label("Sunshine means the whole market is cheerful. Rain means it is afraid. The weather moves every price a little, whatever the business is doing.", 16, Kit.INK, "body", true))
 
 
 func _savings() -> void:
 	var col := main.open_sheet("Savings")
 	col.add_child(Leader.make("Your cash", Fmt.price(App.book.s.cash), Kit.INK, true, 18))
-	col.add_child(Leader.make("Interest rate", "%s a year" % Fmt.pct(Portfolio.SAVINGS_RATE)))
+	col.add_child(Leader.make("Interest rate", "%s a year" % Fmt.pct(Exchange.now.savings, 1)))
 	col.add_child(Leader.make("Interest earned so far", Fmt.price(App.book.s.interest)))
 	col.add_child(Kit.speech("bear", "calm", "Cash you have not invested earns a little, safely. It also gives you something to buy with on a rainy day."))

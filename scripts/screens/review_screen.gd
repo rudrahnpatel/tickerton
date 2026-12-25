@@ -4,7 +4,8 @@ extends Screen
 
 func build() -> void:
 	var g := Review.grade(App.market, App.book)
-	if not App.market.s.get("graded", false):
+	var live := App.market.is_live()
+	if not live and not App.market.s.get("graded", false):
 		App.market.s.graded = true
 		App.profile.seasons.append({"you": g.you, "fund": g.fund, "letter": g.letter, "total": g.total})
 		App.quest("season")
@@ -14,7 +15,7 @@ func build() -> void:
 		App.save_game()
 		Sfx.play("win" if g.letter in ["A", "B"] else "bell")
 	var col := page(860)
-	col.add_child(Kit.sign_text("Your report card", 27))
+	col.add_child(Kit.sign_text("Your report card" if not live else "Report card so far", 27))
 	var top := Kit.card(Kit.PLUM, 18, 10)
 	var row := Kit.hbox(18)
 	var stamp := PanelContainer.new()
@@ -41,7 +42,7 @@ func build() -> void:
 		["returns", "Results", "How you did against the fund."],
 		["reasons", "Reasons", "%d of %d buys were backed by the facts." % [g.backed, g.picks] if g.picks > 0 else "You made no company picks to judge."],
 		["spread", "Balance", "On average, your biggest holding was %s of your money." % Fmt.pct(g.top)],
-		["costs", "Thrift", "Fees took %s. Your worst fall from a peak was %s." % [Fmt.cash(App.book.s.fees), Fmt.pct(g.drop)]],
+		["costs", "Thrift", "Charges took %s. Your worst fall from a peak was %s." % [Fmt.cash(App.book.s.fees), Fmt.pct(g.drop)]],
 	]:
 		var b := Kit.vbox(3)
 		b.add_child(Leader.make(x[1], str(roundi(g.marks[x[0]])), Kit.INK, true, 18))
@@ -56,6 +57,10 @@ func build() -> void:
 		for e in g.entries.slice(0, 14):
 			col.add_child(PortfolioScreen.entry(e.j, main, e.tag))
 
+	if live:
+		col.add_child(Kit.speech("bear", "calm", "A few weeks of prices say little about a business. Look again after the next yearly accounts."))
+		col.add_child(Kit.button("Back to your portfolio", "primary", "", func(): main.show_screen("portfolio")))
+		return
 	col.add_child(Kit.gap(4))
 	col.add_child(Kit.sign_text("Behind the curtain", 20))
 	col.add_child(Kit.label("What each company really was all along, and the clue in its accounts.", 16, Kit.INK, "body", true))
@@ -85,7 +90,7 @@ func _headline(g: Dictionary) -> String:
 func _reveal(id: int) -> Control:
 	var c: Dictionary = App.market.s.companies[id]
 	var who: Dictionary = Companies.PERSONALITY[c.type]
-	var info: Dictionary = Companies.LIST[id]
+	var info: Dictionary = Companies.now[id]
 	var t := Kit.card(Kit.CARD, 12, 6)
 	var row := Kit.hbox(12)
 	row.add_child(Kit.badge(id, 56))

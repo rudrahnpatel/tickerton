@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its real screens and checks the rules hold.
-## godot --headless res://tests/play.tscn -- lessons|games|season|screens
+## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live
 var main: Main
 var fails := 0
 var checks := 0
@@ -133,7 +133,10 @@ func games() -> void:
 # --- seasons with random trading, a reload half way, and the report card
 
 func season() -> void:
-	for sd in range(1, 9):
+	var a := OS.get_cmdline_user_args()
+	var from := int(a[1])
+	var to := int(a[2])
+	for sd in range(from, to + 1):
 		App.new_season(sd * 31)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = sd
@@ -146,7 +149,9 @@ func season() -> void:
 			if rng.randf() < 0.05:
 				var id := rng.randi_range(-1, 11)
 				var top := b.max_shares(id)
-				if top > 0 and (id < 0 or not App.market.s.companies[id].bust):
+				if b.locked(id) > 0:
+					ok(not App.buy(id, 1, "hunch", [], 0.0, 0.0), "bought at the upper limit")
+				elif top > 0 and (id < 0 or not App.market.s.companies[id].bust):
 					var why: String = Analysis.REASONS.keys()[rng.randi() % 7]
 					var ch := [] if id < 0 else Analysis.check_reason(why, Analysis.measure(App.market.s.companies[id], App.market.price(id)), App.market, id, false)
 					var before := b.worth()
@@ -154,7 +159,7 @@ func season() -> void:
 					ok(b.worth() <= before and b.worth() > before * 0.99 - 1.0, "buying changed worth by more than the fee")
 			if rng.randf() < 0.04 and not b.s.holdings.is_empty():
 				var id: int = b.s.holdings.keys()[rng.randi() % b.s.holdings.size()]
-				ok(App.sell(id, rng.randi_range(1, b.shares(id))), "sell refused")
+				ok(App.sell(id, rng.randi_range(1, b.shares(id))) == (b.locked(id) >= 0), "sell refused, or sold at the lower limit")
 			ok(b.s.cash >= -0.01 and is_finite(b.worth()), "cash %f" % b.s.cash)
 			for j in b.s.journal:
 				if j.sold > j.n:
@@ -168,14 +173,14 @@ func season() -> void:
 		ok(is_finite(g.total) and g.total >= 0.0 and g.total <= 100.0, "grade %s" % g.total)
 		main.show_screen("town")
 		ok(main.current is ReviewScreen, "a finished season stays on the report card")
-	ok(App.profile.seasons.size() == 8, "%d seasons recorded" % App.profile.seasons.size())
+	ok(App.profile.seasons.size() == to - from + 1, "%d seasons recorded" % App.profile.seasons.size())
 
 ## Save, load, and make sure the same future follows.
 func _check_reload() -> void:
 	App.save_game()
 	var f := FileAccess.open(App.SAVE_PATH, FileAccess.READ)
 	var d: Dictionary = f.get_var()
-	var twin := Market.restore(d.market, d.rng)
+	var twin := Market.restore(d.places.town.market, d.places.town.rng)
 	var other := Market.restore(App.market.s.duplicate(true), App.market.rng.state)
 	for i in mini(100, Market.SEASON_DAYS - App.market.day()):
 		twin.step_day()
@@ -189,10 +194,108 @@ func _check_reload() -> void:
 	App.load_game()
 	ok(is_equal_approx(App.book.worth(), worth) and App.profile.xp == xp, "money or XP changed after a reload")
 
+# --- the live markets, on made-up answers
+
+func texts(n: Node, out: Array) -> Array:
+	if n is Label or n is Button:
+		out.append(n.text)
+	for c in n.get_children():
+		texts(c, out)
+	return out
+
+func plain(what: String, india: bool) -> void:
+	for t in texts(main, []):
+		if t.begins_with("Crores of rupees"):
+			continue  # the one place that explains a crore in millions
+		if india and (t.contains("$") or t.contains("dollar") or t.contains("million") or t.contains(" cents")):
+			ok(false, "%s says: %s" % [what, t])
+		if t.to_lower().contains("nan") and not t.to_lower().contains("finan") or t.contains("inf ") or t.contains("%s") or t.contains("%d"):
+			ok(false, "%s shows a broken number: %s" % [what, t])
+	checks += 1
+
+func live() -> void:
+	for key in Exchange.IDS:
+		var india: bool = key != "us"
+		FakeWorld.join(key, true)
+		ok(App.place == key and App.market.is_live() and App.market.s.companies.size() == Roster.companies(key).size(), key + " opened")
+		for w in [false, true]:
+			main.wide = w
+			main._build()
+			main.show_screen("town")
+			await frames(2)
+			var switcher: Array = buttons(main.current).filter(func(b): return b.tooltip_text == "Choose a market")
+			ok(switcher.size() == 1 and switcher[0].get_index() == switcher[0].get_parent().get_child_count() - 1, key + " market button is on top")
+			for id in 2:
+				main.show_screen("company", {"id": id})
+				await frames(2)
+				ok(main.current._price.get_global_rect().end.x <= main.current.get_global_rect().end.x + 1.0, "%s price of %d fits the screen" % [key, id])
+			for n in ["town", "portfolio", "academy", "practice", "duel", "guess", "runner"]:
+				main.show_screen(n)
+				await frames(2)
+				plain("%s %s" % [key, n], india)
+			for id in range(-1, App.market.s.companies.size()):
+				for tab in CompanyScreen.TABS:
+					main.show_screen("company", {"id": id, "tab": tab[0]})
+					await frames()
+					plain("%s company %d %s" % [key, id, tab[0]], india)
+				for sheet in ["balance", "cash"]:
+					main.show_screen("company", {"id": id, "tab": "reports", "sheet": sheet, "line": "equity"})
+					plain("%s company %d %s" % [key, id, sheet], india)
+			main.current._exit_tree()
+			MarketPick.open(main)
+			await frames()
+			main.close_sheet()
+			MarketPick.rules(main)
+			await frames()
+			plain(key + " rules", india)
+			main.close_sheet()
+		# through the tickets, first open, then shut
+		for id in [-1, 0, 3]:
+			await _ticket(id, "Buy ")
+			ok(App.book.shares(id) > 0, "%s bought %d" % [key, id])
+		FakeWorld.prices(key, false)
+		var had: int = App.book.shares(0)
+		await _ticket(4, "Order ")
+		ok(App.book.shares(4) == 0 and App.book.s.orders.size() == 1, key + " buy waits while shut")
+		Trade.sell(main, 0)
+		await frames()
+		for b in buttons(main._sheets):
+			if b.text.begins_with("Order: sell"):
+				b.pressed.emit()
+		ok(App.book.shares(0) == had and App.book.s.orders.size() == 2, key + " sale waits while shut")
+		for n in ["portfolio", "review"]:
+			main.show_screen(n)
+			await frames(2)
+			plain("%s %s" % [key, n], india)
+			ok(main.screen_name == n, "%s shows %s" % [key, n])
+		App.toggle_play()
+		ok(App.speed == 0, "real time cannot be hurried")
+		var worth := App.book.worth()
+		App.save_game()
+		App.load_game()
+		ok(App.place == key and is_equal_approx(App.book.worth(), worth), key + " survives a restart")
+	ok(App.places.size() == 4, "town and three live accounts side by side")
+	ok(App.enter("town") and App.market.s.companies.size() == 12 and Companies.now == Companies.LIST, "back to the town")
+	main.show_screen("town")
+	App.advance()
+	App.feed._queue.clear()
+
+func _ticket(id: int, starts: String) -> void:
+	Trade.buy(main, id)
+	for b in buttons(main._sheets):
+		if b.has_meta("key"):
+			b.pressed.emit()
+	await frames()
+	var go: Array = buttons(main._sheets).filter(func(b): return b.text.begins_with(starts))
+	ok(go.size() == 1, "%s button for %d" % [starts, id])
+	if go.size() == 1:
+		go[0].pressed.emit()
+	ok(not main.sheet_open(), "ticket closed")
+
 # --- open everything everywhere
 
 func screens() -> void:
-	for wide_size in [Vector2i(400, 860), Vector2i(360, 640), Vector2i(1280, 800)]:
+	for wide_size in [[Vector2i(400, 860), Vector2i(360, 640), Vector2i(1280, 800)][int(OS.get_cmdline_user_args()[1])]]:
 		main.wide = wide_size.x > 820
 		main._build()
 		for d in 130:

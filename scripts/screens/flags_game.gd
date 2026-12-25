@@ -31,7 +31,7 @@ func _deal() -> void:
 	var rows := make_case(rng, _bad)
 	var who: Dictionary = Companies.LIST[rng.randi() % Companies.LIST.size()]
 	var h := Kit.hbox(12)
-	h.add_child(Kit.badge(Companies.LIST.find(who), 52))
+	h.add_child(Kit.badge(0, 52, who))
 	var v := Kit.vbox(0)
 	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	v.add_child(Kit.label(who.name, 18, Kit.INK, "bold"))

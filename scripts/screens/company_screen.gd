@@ -22,9 +22,13 @@ func build() -> void:
 	_quarter = App.market.quarter()
 	if id == Market.FUND:
 		info = {"name": "Town Fund", "ticker": "FUND", "trade": "Owns every company", "color": "c9b68c", "shape": "hall"}
+		if App.market.is_live():
+			var f: Dictionary = Roster.FUNDS[App.market.s.exchange]
+			info.merge({"name": f.name, "ticker": f.symbol.get_slice(".", 0), "trade": f.full, "symbol": f.symbol}, true)
 	else:
 		c = App.market.s.companies[id]
-		info = Companies.LIST[id]
+		info = Companies.now[id]
+	App.watching = info.get("symbol", "")
 	var bg := ColorRect.new()
 	bg.color = Kit.PAPER
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -53,6 +57,10 @@ func build() -> void:
 		App.looked_at(id)  # may finish a quest, which refreshes this screen
 
 
+func _exit_tree() -> void:
+	App.watching = ""
+
+
 func _header() -> Control:
 	var p := PanelContainer.new()
 	var base := Color(info.color)
@@ -66,7 +74,11 @@ func _header() -> Control:
 	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var name := Kit.sign_text(info.name, 21 if not wide else 26)
 	v.add_child(name)
-	v.add_child(Kit.label("%s  %s" % [info.ticker, info.trade], 14, Kit.INK, "semi"))
+	var sub := Kit.label("%s  %s" % [info.ticker, info.trade] if wide or not App.market.is_live() else info.trade, 14, Kit.INK, "semi")
+	for l in [name, sub]:
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	v.add_child(sub)
 	row.add_child(v)
 	var r := Kit.vbox(-2)
 	r.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -158,7 +170,10 @@ func _m() -> Dictionary:
 
 func _fund() -> void:
 	var a := Kit.card()
-	a[1].add_child(Kit.label("One share of the Town Fund owns a little of all twelve companies. It was split evenly at the start of the season and dividends are kept inside.", 17, Kit.INK, "body", true))
+	if App.market.is_live():
+		var f: Dictionary = Roster.FUNDS[App.market.s.exchange]
+		a[1].add_child(Kit.label("%s is a real fund. One share owns a little of every company in the %s, in proportion to its size." % [f.full, f.index], 17, Kit.INK, "body", true))
+	else: a[1].add_child(Kit.label("One share of the Town Fund owns a little of all twelve companies. It was split evenly at the start of the season and dividends are kept inside.", 17, Kit.INK, "body", true))
 	a[1].add_child(Kit.speech("bear", "happy", "You don't have to pick winners. Most professionals fail to beat a fund like this one over many years."))
 	a[1].add_child(Kit.speech("bull", "calm", "And it's the score to beat! If your picks can't outrun the fund, the fund was the better pick."))
 	_body.add_child(a[0])
@@ -190,7 +205,7 @@ func _about() -> void:
 	s[1].add_child(Kit.label("Where each $1.00 of sales went last year", 18, Kit.INK, "bold", true))
 	s[1].add_child(_split(m.y))
 	var worth := Kit.vbox(0)
-	worth.add_child(Leader.make("Sales, last 12 months", Fmt.money_m(m.y.sales)))
+	worth.add_child(Leader.make("Sales, last 12 months" if not m.y.has("date") else "Sales, year to %s" % month(m.y.date), Fmt.money_m(m.y.sales)))
 	worth.add_child(Leader.make("Net profit", Fmt.money_m(m.y.ni), Kit.INK if m.y.ni >= 0.0 else Kit.down()))
 	worth.add_child(Leader.make("Price of the whole company", Fmt.money_m(m.cap)))
 	worth.add_child(Leader.make("Your price per $1 of profit (P/E)", Fmt.ratio(m.pe) if is_finite(m.pe) else "no profit"))
@@ -221,7 +236,7 @@ func _company_news() -> void:
 
 ## One bar and its key: how a dollar of sales is shared out.
 static func split_parts(y: Dictionary) -> Array:
-	var parts := [["Making the goods", y.cogs, Color("b7a3c4")], ["Running costs", y.opex + y.da, Color("8d74a0")], ["Interest and tax", y.interest + y.tax + y.one_off, Color("5b3a70")]]
+	var parts := [["Making the goods", y.cogs, Color("b7a3c4")], ["Running costs", y.opex + y.wear, Color("8d74a0")], ["Interest and tax", y.interest + y.tax + y.one_off, Color("5b3a70")]]
 	if y.ni >= 0.0:
 		parts.append(["Profit", y.ni, Kit.up()])
 	return parts
@@ -289,16 +304,21 @@ func _reports() -> void:
 		if y.is_empty():
 			continue
 		years.append(y)
-		names.append("Last 12m" if k == 0 else "%d yr%s ago" % [k, "" if k == 1 else "s"])
+		names.append(month(y.date) if y.has("date") else "Last 12m" if k == 0 else "%d yr%s ago" % [k, "" if k == 1 else "s"])
 	var t := Kit.card(Kit.CARD, 6, 0)
-	t[1].add_child(_sheet_row(["", "", 1, false], names, "$m", true))
+	t[1].add_child(_sheet_row(["", "", 1, false], names, Fmt.unit(), true))
 	for r in rows:
-		if r[0] == "one_off" and years.all(func(y): return absf(y.one_off) < 0.05):
+		if r[0] in ["one_off", "wear", "rest", "owe", "cf_rest", "fin_rest"] and years.all(func(y): return absf(y[r[0]]) < 0.05):
 			continue
-		var cells := years.map(func(y): return Fmt.cell(y[r[0]] * r[2]))
+		var cells := years.map(func(y): return Fmt.cell_m(y[r[0]] * r[2]))
 		t[1].add_child(_sheet_row(r, cells, r[1], false, years))
 	_body.add_child(t[0])
-	_body.add_child(Kit.label("Millions of dollars. Brackets mean money going out, or a loss.", 14, Kit.INK_SOFT, "body", true))
+	_body.add_child(Kit.label(Fmt.unit_words() + " Brackets mean money going out, or a loss.", 14, Kit.INK_SOFT, "body", true))
+
+
+## "2026-03-31" -> "Mar 2026"
+static func month(date: String) -> String:
+	return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][int(date.substr(5, 2)) - 1] + " " + date.left(4)
 
 
 func _sheet_row(r: Array, cells: Array, name: String, head: bool, years: Array = []) -> Control:
@@ -343,7 +363,7 @@ func _sheet_row(r: Array, cells: Array, name: String, head: bool, years: Array =
 			var y := Biz.year(c, k * 4)
 			if not y.is_empty():
 				bars.values.append(y[r[0]] * r[2])
-				bars.names.append("Now" if k == 0 else "%d yr" % -k)
+				bars.names.append(month(y.date) if y.has("date") else "Now" if k == 0 else "%d yr" % -k)
 		box.add_child(bars)
 		v.add_child(Kit.pad(box, 10, 8, 10, 14))
 	return v
@@ -427,7 +447,7 @@ func _chart_card(full: bool) -> void:
 	_chart.averages = args.get("avg", true)
 	_chart.custom_minimum_size.y = 330 if wide else 290
 	_set_marks()
-	var spans := [["60", "3 months"], ["120", "6 months"], ["240", "1 year"], ["2000", "All"]]
+	var spans := [["60", "3 months"], ["120", "6 months"], ["240", "1 year"], ["2000", "All" if not App.market.is_live() else "2 years"]]
 	t[1].add_child(Kit.tabs(spans, str(_chart.days), func(k):
 		args.days = int(k)
 		_chart.days = args.days

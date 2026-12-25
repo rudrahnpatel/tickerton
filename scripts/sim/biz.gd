@@ -320,6 +320,9 @@ static func true_value(c: Dictionary) -> float:
 
 ## Add up four consecutive quarters ending `back` quarters ago (0 = latest).
 static func year(c: Dictionary, back: int = 0) -> Dictionary:
+	if c.has("years"):  # a real company: published yearly accounts
+		var at: int = c.years.size() - 1 - back / 4
+		return c.years[at] if at >= 0 else {}
 	var reps: Array = c.reports
 	var last := reps.size() - 1 - back
 	if last < 3:
@@ -331,5 +334,10 @@ static func year(c: Dictionary, back: int = 0) -> Dictionary:
 		for i in 4:
 			total += reps[last - i][k]
 		out[k] = total
+	out.wear = out.da
+	out.rest = 0.0
+	out.owe = 0.0
+	out.cf_rest = 0.0
+	out.fin_rest = 0.0
 	out.eps = out.ni / out.shares
 	return out

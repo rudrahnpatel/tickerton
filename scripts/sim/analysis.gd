@@ -15,8 +15,8 @@ static func measure(c: Dictionary, price: float) -> Dictionary:
 	m.ps = m.cap / y.sales
 	m.pb = m.cap / y.equity if y.equity > 0.0 else NONE
 	m.growth = y.sales / p.sales - 1.0
-	var old := Biz.year(c, mini(12, c.reports.size() - 4))
-	m.growth3 = pow(y.sales / old.sales, 1.0 / 3.0) - 1.0
+	var span: int = mini(3, c.years.size() - 1 if c.has("years") else (c.reports.size() - 4) / 4)
+	m.growth3 = pow(y.sales / Biz.year(c, span * 4).sales, 1.0 / maxi(span, 1)) - 1.0
 	m.gross_margin = y.gross / y.sales
 	m.op_margin = y.ebit / y.sales
 	m.op_margin_was = p.ebit / p.sales
@@ -31,7 +31,7 @@ static func measure(c: Dictionary, price: float) -> Dictionary:
 	m.yield = m.dividend / price
 	m.div_cover = y.fcf / y.div if y.div > 0.001 else NONE
 	m.dilution = y.shares / p.shares - 1.0
-	m.recv_growth = y.recv / p.recv - 1.0
+	m.recv_growth = y.recv / p.recv - 1.0 if p.recv > 0.0 else 0.0
 	return m
 
 

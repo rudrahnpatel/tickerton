@@ -44,7 +44,8 @@ static func font(name: String) -> Font:
 		return _fonts[name]
 	var files := {"sign": "Bungee-Regular", "body": "Barlow-Medium", "light": "Barlow-Regular", "semi": "Barlow-SemiBold", "bold": "Barlow-Bold", "italic": "Barlow-Italic", "num": "Barlow-SemiBold"}
 	var f: Font = load("res://assets/fonts/%s.ttf" % files[name])
-	f.fallbacks = [load("res://assets/fonts/Symbols.ttf")]  # arrows, for the web build
+	var rupee := "Bold" if name == "bold" else ("SemiBold" if name in ["semi", "num"] else "Medium")
+	f.fallbacks = [load("res://assets/fonts/Rupee-%s.ttf" % rupee), load("res://assets/fonts/Symbols.ttf")]  # arrows, for the web build
 	if name == "num":
 		var v := FontVariation.new()
 		v.base_font = f
@@ -92,7 +93,7 @@ static func box(c: Color, radius: int = 14, pad: float = 0.0) -> StyleBoxFlat:
 
 static func label(text: String, size: int = 16, color: Color = INK, face: String = "body", wrap: bool = false) -> Label:
 	var l := Label.new()
-	l.text = text
+	l.text = Fmt.local(text)
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
 	if face != "body":
@@ -221,7 +222,7 @@ static func card(bg: Color = CARD, padding: float = 16.0, gap_px: int = 10, radi
 ## Chunky button. Kinds: primary, dark, plain, quiet, good, bad.
 static func button(text: String, kind: String = "primary", icon_name: String = "", on_press: Callable = Callable()) -> Button:
 	var b := Button.new()
-	b.text = text
+	b.text = Fmt.local(text)
 	b.focus_mode = Control.FOCUS_ALL
 	b.mouse_filter = Control.MOUSE_FILTER_PASS
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -448,9 +449,10 @@ static func face(who: String, mood: String, px: float) -> TextureRect:
 
 
 ## Round swatch with a company's roof on it, used in lists.
-static func badge(id: int, px: float) -> Control:
-	var info: Dictionary = {"shape": "hall", "color": "e9dcc3"} if id < 0 else Companies.LIST[id]
-	var look := {"floors": 1, "lit": 1.0, "closed": id >= 0 and App.market != null and App.market.s.companies[id].bust}
+## Practice games pass their own invented company in `who`.
+static func badge(id: int, px: float, who: Dictionary = {}) -> Control:
+	var info: Dictionary = who if not who.is_empty() else ({"shape": "hall", "color": "e9dcc3"} if id < 0 else Companies.now[id])
+	var look := {"floors": 1, "lit": 1.0, "closed": who.is_empty() and id >= 0 and App.market != null and App.market.s.companies[id].bust}
 	var p := Panel.new()
 	p.add_theme_stylebox_override("panel", box(Color(info.color).lerp(Color.WHITE, 0.72), int(px * 0.28)))
 	p.custom_minimum_size = Vector2(px, px)

@@ -1,5 +1,6 @@
 extends Node
-## Autoload "App": the running season, the player's profile, the clock and saving.
+## Autoload "App": the market being played, the player's profile, the clock and saving.
+## The player can hold one season in the invented town and one account on each live market.
 
 signal ticked                         ## a market day passed
 signal changed                        ## money, holdings or profile changed
@@ -7,10 +8,18 @@ signal toast(text: String, kind: String)
 signal go(screen: String, args: Dictionary)
 signal reported(q: int)
 signal season_ended
+signal joining(done: int, total: int)  ## a live market is being fetched for the first time
+signal joined(key: String)
+signal join_failed(why: String)
+signal linked                          ## the state of the price connection changed
 
 const SAVE_PATH := "user://tickerton.save"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 const DAY_SECONDS := 0.5
+const POLL_ALL := 60.0       ## seconds between looks at every share while the exchange is open
+const POLL_ONE := 15.0       ## and at the share on screen
+const POLL_SHUT := 900.0
+const MIN_STREET := 4        ## fewest companies a live market opens with
 const RANKS := [[0, "Newcomer"], [120, "Window shopper"], [320, "Shareholder"], [650, "Report reader"], [1100, "Analyst"], [1800, "Fund manager"], [2800, "Tickerton legend"]]
 
 ## First incomplete ones are shown in town as things to try. "to" is where the button leads.
@@ -37,18 +46,31 @@ var last_speed := 1
 var skipping := false
 var time_allowed := true  ## screens such as lessons stop the clock
 var profile := {}
+var places := {}          ## "town", "nse", "bse", "us" -> [market, book]
+var place := "town"
+var feed: Feed
+var watching := ""        ## symbol of the live share on screen
+var trouble := ""         ## why prices are not arriving, if they are not
+var _join := {}
 var _acc := 0.0
+var _all_in := 0.0
+var _one_in := 0.0
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	profile = _fresh_profile()
+	feed = Feed.new()
+	add_child(feed)
+	feed.quote.connect(_on_quote)
+	feed.accounts.connect(_on_accounts)
+	feed.failed.connect(_on_failed)
 	load_game()
 	apply_settings()
 
 
 func _fresh_profile() -> Dictionary:
-	return {"xp": 0, "lessons": {}, "quests": {}, "best": {}, "seasons": [], "seen": {}, "looked": [], "intro": false,
+	return {"xp": 0, "lessons": {}, "quests": {}, "best": {}, "seasons": [], "seen": {}, "looked": [], "intro": false, "exchange": "", "place": "town",
 		"settings": {"sound": true, "color_blind": false, "calm": false}}
 
 
@@ -57,17 +79,27 @@ func apply_settings() -> void:
 	Kit.color_blind = profile.settings.color_blind
 
 
-func new_season(seed_value: int = 0) -> void:
+func new_season(seed_value: int = 0, exchange: String = "") -> void:
+	if exchange == "":
+		exchange = profile.exchange if profile.exchange != "" else Exchange.guess()
+	else:
+		profile.exchange = exchange
 	if seed_value == 0:
 		seed_value = randi_range(1, 0x7fffffff)
-	set_season(Market.start(seed_value, profile.seasons.size() + 1), null)
+	set_season(Market.start(seed_value, profile.seasons.size() + 1, exchange), null)
 	profile.looked = []
 	save_game()
 
 
 func set_season(m: Market, state) -> void:
+	_settle("town", m, Portfolio.open(m) if state == null else Portfolio.restore(m, state))
+
+
+func _settle(key: String, m: Market, b: Portfolio) -> void:
+	places[key] = [m, b]
+	place = key
 	market = m
-	book = Portfolio.open(m) if state == null else Portfolio.restore(m, state)
+	book = b
 	market.news_posted.connect(_on_news)
 	market.report_day.connect(_on_report)
 	market.season_over.connect(func(): season_ended.emit())
@@ -76,9 +108,157 @@ func set_season(m: Market, state) -> void:
 	skipping = false
 
 
+## Go to a market that is already open. Returns false if it has to be fetched first.
+func enter(key: String) -> bool:
+	if not places.has(key):
+		return false
+	if key != place:
+		set_speed(0)
+		place = key
+		market = places[key][0]
+		book = places[key][1]
+		Exchange.use(market.s.exchange)
+		Companies.now = market.s.roster if market.is_live() else Companies.LIST
+	profile.place = key
+	if key != "town":
+		profile.exchange = key
+	poll_now()
+	changed.emit()
+	return true
+
+
+# --- live markets ---
+
+static func clock() -> int:
+	return int(Time.get_unix_time_from_system())
+
+
+## Browsers refuse to load another site's prices, so live markets need the installed game.
+static func can_go_live() -> bool:
+	return not OS.has_feature("web")
+
+
+func join(key: String) -> void:
+	var list: Array = Roster.companies(key).map(func(x): return x.symbol)
+	_join = {"key": key, "quotes": {}, "books": {}, "answers": 0, "total": list.size() * 2 + 1, "why": ""}
+	feed.wait_until = 0
+	feed.ask_quote(Roster.FUNDS[key].symbol)
+	for x in list:
+		feed.ask_quote(x)
+		feed.ask_accounts(x)
+	joining.emit(0, _join.total)
+
+
+## Drop a live account and its history.
+func close_place(key: String) -> void:
+	places.erase(key)
+	if not enter("town"):
+		new_season()
+	save_game()
+
+
+func stop_joining() -> void:
+	_join = {}
+
+
+func _step_join() -> void:
+	_join.answers += 1
+	joining.emit(_join.answers, _join.total)
+	if _join.answers < _join.total:
+		return
+	var j := _join
+	_join = {}
+	var both: Array = j.books.keys().filter(func(k): return j.quotes.has(k) and LiveMarket.fits(j.quotes[k], j.books[k]))
+	if both.size() < MIN_STREET or not j.quotes.has(Roster.FUNDS[j.key].symbol):
+		join_failed.emit(j.why)
+		return
+	set_speed(0)
+	var m := LiveMarket.begin(j.key, j.quotes, j.books, clock())
+	_settle(j.key, m, LiveBook.open_live(m))
+	profile.exchange = j.key
+	profile.place = j.key
+	save_game()
+	joined.emit(j.key)
+
+
+func _on_quote(symbol: String, q: Dictionary, whole: bool) -> void:
+	if not _join.is_empty():
+		_join.quotes[symbol] = q
+		_step_join()
+		return
+	if not market is LiveMarket or not market.symbols().has(symbol):
+		return
+	if trouble != "":
+		trouble = ""
+		linked.emit()
+	market.take_quote(symbol, q, clock(), whole)
+	book.sync(clock())
+	ticked.emit()
+
+
+func _on_accounts(symbol: String, years: Array) -> void:
+	if not _join.is_empty():
+		_join.books[symbol] = years
+		_step_join()
+	elif market is LiveMarket and market.symbols().has(symbol):
+		market.take_accounts(symbol, years)
+
+
+func _on_failed(_symbol: String, kind: String, why: String) -> void:
+	if not _join.is_empty():
+		_join.why = why
+		_step_join()
+	elif kind == "quote" and trouble != why:
+		trouble = why
+		linked.emit()
+
+
+func poll_now() -> void:
+	_all_in = 0.0
+
+
+func _poll(delta: float) -> void:
+	_all_in -= delta
+	_one_in -= delta
+	var now := clock()
+	if _all_in <= 0.0 and feed.idle():
+		_all_in = POLL_ALL if market.trading_hours(now) else POLL_SHUT
+		_one_in = POLL_ONE
+		for x in market.symbols():
+			feed.ask_quote(x, market.needs_whole(x, now))
+		var today := floori(market.local_now(now) / 86400.0)
+		if market.s.checked < today:
+			market.s.checked = today
+			for x in market.s.roster:
+				feed.ask_accounts(x.symbol)
+		save_game()
+	elif _one_in <= 0.0 and feed.idle() and watching != "" and market.trading_hours(now):
+		_one_in = POLL_ONE
+		feed.ask_quote(watching, false)
+
+
+func order(o: Dictionary) -> String:
+	var got: String = book.order(o, clock())
+	if got != "refused":
+		Sfx.play(o.side)
+		if o.side == "buy":
+			quest("buy")
+			if o.stop > 0.0:
+				quest("stop")
+			if book.s.holdings.keys().filter(func(k): return k >= 0).size() >= 4:
+				quest("spread")
+		changed.emit()
+		save_game()
+	return got
+
+
 # --- clock ---
 
 func _process(delta: float) -> void:
+	if market is LiveMarket:
+		if _join.is_empty():
+			_poll(delta)
+		return
 	if market == null or speed == 0 or not time_allowed or market.is_over():
 		return
 	_acc += delta * (40.0 if skipping else float(speed))
@@ -108,6 +288,8 @@ func advance() -> void:
 
 
 func set_speed(v: int) -> void:
+	if market is LiveMarket:
+		v = 0  # real time cannot be hurried
 	if speed > 0 and v == 0:
 		save_game()
 	speed = v
@@ -134,10 +316,10 @@ func _on_report(_q: int) -> void:
 
 
 func _on_news(n: Dictionary) -> void:
-	if n.kind == "macro" or book.shares(n.id) > 0:
+	if n.kind in ["macro", "halt"] or book.shares(n.id) > 0:
 		toast.emit(n.title, "news")
-		if skipping:
-			set_speed(0)  # fast-forward stops for news that concerns you
+		if skipping or n.kind == "halt":
+			set_speed(0)  # time stops for news that concerns you
 
 
 # --- player actions ---
@@ -185,7 +367,8 @@ func quest(id: String) -> void:
 
 
 func open_quests() -> Array:
-	return QUESTS.filter(func(q): return not profile.quests.has(q.id))
+	var skip := ["report", "season", "beat"] if market is LiveMarket else []  # these need a clock that can be hurried
+	return QUESTS.filter(func(q): return not profile.quests.has(q.id) and not skip.has(q.id))
 
 
 func add_xp(n: int) -> void:
@@ -227,10 +410,9 @@ func best(game: String, score: int) -> bool:
 
 func save_game() -> void:
 	var data := {"version": SAVE_VERSION, "profile": profile}
-	if market != null:
-		data.market = market.s
-		data.rng = market.rng.state
-		data.book = book.s
+	data.places = {}
+	for k in places:
+		data.places[k] = {"market": places[k][0].s, "rng": places[k][0].rng.state, "book": places[k][1].s}
 	var tmp := SAVE_PATH + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -251,12 +433,21 @@ func load_game() -> void:
 	if not (data is Dictionary) or data.get("version", 0) != SAVE_VERSION:
 		return
 	profile.merge(data.profile, true)
-	if data.has("market"):
-		set_season(Market.restore(data.market, data.rng), data.book)
+	for k in data.places:
+		var x: Dictionary = data.places[k]
+		if k == "town":
+			set_season(Market.restore(x.market, x.rng), x.book)
+		else:
+			var m := LiveMarket.resume(x.market)
+			_settle(k, m, LiveBook.resume(m, x.book))
+	if not enter(profile.place):
+		enter("town")
 
 
 func erase_everything() -> void:
 	profile = _fresh_profile()
+	places = {}
+	place = "town"
 	market = null
 	book = null
 	DirAccess.remove_absolute(SAVE_PATH)
@@ -266,5 +457,7 @@ func erase_everything() -> void:
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_GO_BACK_REQUEST]:
 		save_game()
+	if what == NOTIFICATION_APPLICATION_RESUMED:
+		poll_now()
 	if what == NOTIFICATION_APPLICATION_PAUSED and speed > 0:
 		set_speed(0)

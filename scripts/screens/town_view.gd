@@ -53,7 +53,7 @@ func _ready() -> void:
 
 
 func world_width() -> float:
-	return (Companies.LIST.size() + 2) * PLOT * _scale + 60.0
+	return (Companies.now.size() + 2) * PLOT * _scale + 60.0
 
 
 func _layout() -> void:
@@ -64,7 +64,7 @@ func _layout() -> void:
 		c.queue_free()
 	_plots.clear()
 	var x := 30.0
-	for id in [HALL, BANK] + range(Companies.LIST.size()):
+	for id in [HALL, BANK] + range(Companies.now.size()):
 		var p := Plot.new()
 		p.id = id
 		p.k = _scale
@@ -279,7 +279,7 @@ func _draw_street() -> void:
 	while x < w:
 		_street.draw_rect(Rect2(x, y + ROAD - 4, 34, 3), Color("ffe9a3", 0.8))
 		x += 62.0
-	var n := Companies.LIST.size() + 2
+	var n := Companies.now.size() + 2
 	for i in n + 1:
 		var px := 30.0 + i * PLOT * _scale - 8.0 * _scale
 		var tex := _art(Art.tree() if i % 2 == 0 else Art.lamp(), _scale)
@@ -329,11 +329,11 @@ class Plot extends Control:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func title() -> String:
-		return "Town Fund" if id == TownView.HALL else ("Savings" if id == TownView.BANK else Companies.LIST[id].name)
+		return "Savings" if id == TownView.BANK else App.book.title(id)
 
 	func paint() -> void:
-		var shape: String = "hall" if id == TownView.HALL else ("bank" if id == TownView.BANK else Companies.LIST[id].shape)
-		var color: Color = Color("e9dcc3") if id == TownView.HALL else (Color("d6c9e6") if id == TownView.BANK else Color(Companies.LIST[id].color))
+		var shape: String = "hall" if id == TownView.HALL else ("bank" if id == TownView.BANK else Companies.now[id].shape)
+		var color: Color = Color("e9dcc3") if id == TownView.HALL else (Color("d6c9e6") if id == TownView.BANK else Color(Companies.now[id].color))
 		_look = {"floors": 1, "lit": 1.0} if id < 0 else TownView.look_of(App.market.s.companies[id])
 		_tex = Art.texture(Art.building(shape, color, _look), k * pixel_scale(self))
 		Kit.clear(self)
@@ -369,7 +369,7 @@ class Plot extends Control:
 		var color := Kit.INK
 		var owned := 0
 		if id == TownView.BANK:
-			text = "%s at %s" % [Fmt.cash(App.book.s.cash), Fmt.pct(Portfolio.SAVINGS_RATE)]
+			text = "%s at %s" % [Fmt.cash(App.book.s.cash), Fmt.pct(Exchange.now.savings, 1)]
 		else:
 			var ch := App.market.change(id, 5)
 			text = "%s %s%s" % [Fmt.price(App.market.price(id)), "\u25b2" if ch >= 0.0 else "\u25bc", Fmt.pct(absf(ch), 1)]

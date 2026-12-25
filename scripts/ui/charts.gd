@@ -121,7 +121,7 @@ class Price extends Control:
 		while v < hi:
 			var gy: float = y.call(v)
 			draw_line(Vector2(plot.position.x, gy), Vector2(plot.end.x, gy), Color(Kit.INK, 0.09), 1.0)
-			draw_string(f, Vector2(plot.end.x + 6, gy + 4.5), _tick(v, grid), HORIZONTAL_ALIGNMENT_LEFT, right, 13, Kit.INK_SOFT)
+			draw_string(f, Vector2(plot.end.x + 6, gy + 4.5), Fmt.axis(v, grid), HORIZONTAL_ALIGNMENT_LEFT, right, 13, Kit.INK_SOFT)
 			v += grid
 		if own.is_empty():
 			_dates(bars, plot, x, f)
@@ -164,7 +164,7 @@ class Price extends Control:
 				draw_style_box(Kit.box(Kit.CARD, 4), Rect2(plot.position.x, ly - 18, lw + 8, 16))
 				draw_string(Kit.font("semi"), Vector2(plot.position.x + 4, ly - 5), line[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, line[2])
 		for mk in marks:
-			var at: int = mk.day + (Market.PRE_DAYS if own.is_empty() else 0)
+			var at: int = App.market.index_at(id, mk.day) if own.is_empty() else mk.day
 			for i in bars.size():
 				if bars[i].at >= at and bars[i].get("first", bars[i].at) <= at:
 					_flag(Vector2(x.call(i), y.call(mk.price)), mk.buy)
@@ -172,11 +172,19 @@ class Price extends Control:
 		if hover >= 0.0:
 			_cross(bars, d, clampi(int((hover - plot.position.x) / step), 0, bars.size() - 1), x, y, plot, f)
 
-	func _tick(v: float, grid: float) -> String:
-		return ("$%.2f" % v) if grid < 0.1 else (("$%.1f" % v) if grid < 1.0 else "$" + Fmt.commas(roundi(v)))
-
 	func _dates(bars: Array, plot: Rect2, x: Callable, f: Font) -> void:
 		var last_x := -100.0
+		if App.market is LiveMarket:
+			var dates: PackedInt32Array = App.market.bars(id).dates
+			for i in range(1, bars.size()):
+				var name: String = LiveMarket.date_name(dates[bars[i].at]).get_slice(" ", 1)
+				if name != LiveMarket.date_name(dates[bars[i - 1].at]).get_slice(" ", 1):
+					var cx: float = x.call(i)
+					draw_line(Vector2(cx, plot.position.y), Vector2(cx, plot.end.y), Color(Kit.INK, 0.07), 1.0)
+					if cx - last_x > 40.0 and cx < plot.end.x - 24.0:
+						draw_string(f, Vector2(cx + 3, plot.end.y + 17), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Kit.INK_SOFT)
+						last_x = cx
+			return
 		for i in bars.size():
 			var first: int = bars[i].get("first", bars[i].at)
 			for k in range(first, bars[i].at + 1):
@@ -216,7 +224,9 @@ class Price extends Control:
 				t = "O %.2f  H %.2f  L %.2f  C %.2f" % [b.o, b.h, b.l, b.c]
 		if own.is_empty():
 			var ago: int = d.closes.size() - 1 - b.at
-			t = ("Today" if ago == 0 else ("%d weeks ago" % (ago / 5) if ago >= 10 else "%d days ago" % ago)) + "   " + t
+			if App.market is LiveMarket:
+				t = LiveMarket.date_name(App.market.bars(id).dates[b.at]) + "   " + t
+			else: t = ("Today" if ago == 0 else ("%d weeks ago" % (ago / 5) if ago >= 10 else "%d days ago" % ago)) + "   " + t
 		var w := minf(f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14.0, size.x)
 		var bx := clampf(cx - w / 2, 0.0, size.x - w)
 		draw_style_box(Kit.box(Kit.PLUM_DEEP, 6), Rect2(bx, 0, w, 20))

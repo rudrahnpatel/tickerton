@@ -22,6 +22,9 @@ var _play: Button
 var _fast: Button
 var _skip: Button
 var _pips: Pips
+var _live: Control
+var _state: Label
+var _age: Label
 
 
 func _ready() -> void:
@@ -32,6 +35,14 @@ func _ready() -> void:
 	App.changed.connect(_on_changed)
 	App.toast.connect(toast)
 	App.reported.connect(_on_report)
+	App.linked.connect(_fill_top)
+	var beat := Timer.new()  # keeps the age of live prices honest
+	beat.wait_time = 5.0
+	beat.autostart = true
+	beat.timeout.connect(func():
+		if App.market is LiveMarket:
+			_fill_top())
+	add_child(beat)
 	App.season_ended.connect(func(): show_screen("review", {}))
 	get_viewport().size_changed.connect(_on_resize)
 	wide = size.x >= WIDE_AT or get_viewport_rect().size.x >= WIDE_AT
@@ -56,7 +67,10 @@ func _on_resize() -> void:
 
 
 func _build() -> void:
-	Kit.clear(self)
+	for x in get_children():
+		if not x is Timer:
+			remove_child(x)
+			x.queue_free()
 	current = null
 	var bg := ColorRect.new()
 	bg.color = Kit.PLUM
@@ -141,6 +155,18 @@ func _build_top() -> PanelContainer:
 	_skip = Kit.icon_button("skip-forward", "chrome", "Skip to the next report day", App.skip_to_report)
 	for x in [_play, _fast, _skip]:
 		row.add_child(x)
+	_live = Kit.hbox(8)
+	_live.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var told := Kit.vbox(-2)
+	told.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_state = Kit.label("", 17, Color.WHITE, "bold")
+	_age = Kit.label("", 13, Color("d9c7e6"), "num")
+	for l in [_state, _age]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		told.add_child(l)
+	_live.add_child(told)
+	_live.add_child(Kit.icon_button("arrows-clockwise", "chrome", "Fetch prices now", App.poll_now))
+	row.add_child(_live)
 	v.add_child(row)
 	_pips = Pips.new()
 	v.add_child(_pips)
@@ -164,10 +190,19 @@ func _fill_top() -> void:
 	if App.book == null:
 		return
 	var w := App.book.worth()
-	var gain := w / Portfolio.START_CASH - 1.0
+	var gain: float = w / Exchange.now.start - 1.0
 	_worth.text = Fmt.cash(w)
 	_sub.text = "%s  %s   %s" % ["\u25b2" if gain > 0.0005 else ("\u25bc" if gain < -0.0005 else ""), Fmt.signed_pct(gain, 1), App.market.date_text()]
 	_sub.text = _sub.text.strip_edges()
+	var live := App.market is LiveMarket
+	_live.visible = live
+	for x in [_play, _fast, _skip, _pips]:
+		x.visible = not live
+	if live:
+		var st: Array = App.market.status(App.clock(), App.trouble)
+		_state.text = st[0]
+		_state.add_theme_color_override("font_color", Kit.SUN if st[0] == "Open" else Color.WHITE)
+		_age.text = st[1]
 	_play.icon = Kit.icon_tex("pause" if App.speed > 0 else "play")
 	_fast.text = "%dx" % App.last_speed
 	_pips.day = App.market.day()
@@ -326,6 +361,7 @@ func go_back() -> void:
 	if current and current.back():
 		return
 	match screen_name:
+		"review" when App.market is LiveMarket: show_screen("portfolio")
 		"company", "portfolio", "academy", "practice", "words": show_screen("town")
 		"lesson": show_screen("academy")
 		"duel", "flags", "runner", "guess": show_screen("practice")

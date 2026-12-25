@@ -1,7 +1,7 @@
 class_name Market
 extends RefCounted
 ## One season of Tickerton: twelve companies, daily prices, news and weather.
-## log(price) = log(true value) + gap + buzz + beta * mood
+## log(price) = log(true value) + gap + buzz + beta * mood, held inside the exchange's daily limit
 ##   gap   slow mispricing that drifts back to zero over about a year
 ##   buzz  reaction to noise, gone in weeks
 ##   mood  the town's weather, shared by everyone
@@ -21,11 +21,13 @@ var s := {}  ## everything that gets saved
 var rng := RandomNumberGenerator.new()
 
 
-static func start(seed_value: int, season: int) -> Market:
+static func start(seed_value: int, season: int, exchange: String = "us") -> Market:
+	Exchange.use(exchange)
+	Companies.now = Companies.LIST
 	var m := Market.new()
 	m.rng.seed = seed_value
 	m.s = {
-		"seed": seed_value, "season": season, "year0": 2030 + (season - 1) * 3,
+		"exchange": exchange, "seed": seed_value, "season": season, "year0": 2030 + (season - 1) * 3,
 		"day": 0, "mood": 0.0, "wave": {}, "news": [], "next_macro": m.rng.randi_range(35, 70), "next_news": 4,
 		"companies": [], "fund": PackedFloat32Array(), "moods": PackedFloat32Array(),
 	}
@@ -37,6 +39,8 @@ static func start(seed_value: int, season: int) -> Market:
 
 
 static func restore(state: Dictionary, rng_state: int) -> Market:
+	Exchange.use(state.exchange)
+	Companies.now = Companies.LIST
 	var m := Market.new()
 	m.s = state
 	m.rng.state = rng_state
@@ -45,8 +49,10 @@ static func restore(state: Dictionary, rng_state: int) -> Market:
 
 func _open_company(i: int, type: String) -> Dictionary:
 	var info: Dictionary = Companies.LIST[i]
-	var c := Biz.create(rng, type, info.sales * rng.randf_range(0.8, 1.25), -4)
+	var c := Biz.create(rng, type, info.sales * rng.randf_range(0.8, 1.25) * Exchange.now.money_scale, -4)
 	c.id = i
+	c.lock = 0
+	c.band = Exchange.band(c.noise)
 	c.buzz = 0.0
 	c.trend = 0.0
 	c.dividends = 0.0
@@ -131,22 +137,50 @@ func _write_past() -> void:
 
 
 func _nice_price() -> float:
-	return exp(rng.randf_range(log(9.0), log(140.0)))
+	return exp(rng.randf_range(log(9.0), log(140.0))) * Exchange.now.price_scale
+
+
+## The sky over town: under -0.2 is a storm, over 0.2 a heatwave.
+func weather() -> float:
+	return s.mood
 
 
 ## `news` days open most of the way to the new price: results come out overnight,
-## so a stop-loss can fill well below its level.
+## so a stop-loss can fill well below its level. Where the exchange caps a day's move, the
+## price stops there with `lock` set, and the rest of the move waits for the next day.
 func _candle(c: Dictionary, close: float, news: bool = false) -> void:
 	var prev: float = c.c[-1] if c.c.size() > 0 else close
+	var low := 0.0
+	var high := INF
+	c.lock = 0
+	if c.band > 0.0 and not c.bust:
+		low = prev * (1.0 - c.band)
+		high = prev * (1.0 + c.band)
+		c.lock = -1 if close < low else (1 if close > high else 0)
+		if c.lock != 0:
+			close = clampf(close, low, high)
+			for k in ["o", "h", "l", "c"]:
+				c[k].append(close)
+			return
 	var op: float = prev * pow(close / prev, 0.85 if news else 0.0) * exp(rng.randfn(0.0, c.noise * 0.25))
 	var wick: float = c.noise * 0.6
+	op = clampf(op, low, high)
 	c.o.append(op)
 	c.c.append(close)
-	c.h.append(maxf(op, close) * exp(absf(rng.randfn(0.0, wick))))
-	c.l.append(minf(op, close) * exp(-absf(rng.randfn(0.0, wick))))
+	c.h.append(minf(maxf(op, close) * exp(absf(rng.randfn(0.0, wick))), high))
+	c.l.append(maxf(minf(op, close) * exp(-absf(rng.randfn(0.0, wick))), low))
 
 
 # --- reading the market ---
+
+## Where a day of the game sits in a company's price history.
+func index_at(_id: int, d: int) -> int:
+	return PRE_DAYS + d
+
+
+func is_live() -> bool:
+	return false
+
 
 func day() -> int:
 	return s.day
@@ -187,10 +221,10 @@ func average(id: int, days: int, back: int = 0) -> float:
 	return sum / mini(days, end)
 
 
-## Calendar label for a quarter index, e.g. q=0 -> "Q4 2029".
+## Calendar label for a quarter index, e.g. q=0 -> "Q4 2029", or "Q3 FY30" in India.
 func quarter_name(q: int) -> String:
 	var n: int = s.year0 * 4 + q - 1
-	return "Q%d %d" % [posmod(n, 4) + 1, floori(n / 4.0)]
+	return Exchange.quarter_name(n)
 
 
 func date_text() -> String:
@@ -214,14 +248,18 @@ func step_day() -> void:
 			_report(c)
 	for c in s.companies:
 		var before: float = c.c[-1]
+		var was: int = c.lock
 		var now: float = 0.01 if c.bust else exp(c.vlog + c.gap + c.buzz + c.beta * s.mood) / c.shares
 		_candle(c, maxf(now, 0.01), reporting)
+		if c.lock != 0 and c.lock != was:
+			_post_limit(c)
 		c.tr *= (c.c[-1] + (c.last_div if reporting else 0.0)) / before
 	var sum := 0.0
 	for c in s.companies:
 		sum += c.tr
 	s.fund.append(100.0 * sum / s.companies.size())
 	s.moods.append(s.mood)
+	_maybe_halt()
 	if reporting:
 		report_day.emit(quarter())
 	if is_over():
@@ -246,6 +284,7 @@ func _report(c: Dictionary) -> void:
 		return
 	if c.type == "cooked" and not c.exposed and quarter() >= 2 and rng.randf() < 0.15:
 		c.exposed = true
+		c.band = Exchange.band(c.noise, true)
 		c.hold_until = 0
 		c.anchor = 0.0
 		c.gap = 0.10
@@ -316,8 +355,25 @@ func _maybe_news() -> void:
 				_post("noise", c.id, x.t, x.b, "noise")
 
 
+## A crash (or in India a leap) big enough to stop the whole market.
+func _maybe_halt() -> void:
+	var move: float = exp(s.moods[-1] - s.moods[-2]) - 1.0
+	var level := Exchange.halted(move)
+	if level > 0.0:
+		var how := "fell" if move < 0.0 else "jumped"
+		_post("halt", -1, "Trading halted across the whole market", "The index %s through its %d%% limit, so every exchange stopped to let people think. By the close it had moved %s." % [how, roundi(level * 100.0), Fmt.signed_pct(move)], "halt")
+
+
+func _post_limit(c: Dictionary) -> void:
+	var cap := Fmt.pct(c.band)
+	if c.lock < 0:
+		_post("limit", c.id, "{n} is locked at its lower limit", "It may not fall more than %s in a day, and at that price nobody is buying. Owners cannot sell." % cap, "limit")
+	else:
+		_post("limit", c.id, "{n} is locked at its upper limit", "It may not rise more than %s in a day, and at that price nobody is selling." % cap, "limit")
+
+
 func _post(kind: String, id: int, title: String, body: String, verdict: String) -> void:
-	var n: String = Companies.LIST[id].name if id >= 0 else ""
+	var n: String = Companies.now[id].name if id >= 0 else ""
 	var item := {"day": s.day, "id": id, "kind": kind, "title": title.replace("{n}", n), "body": body.replace("{n}", n), "verdict": verdict}
 	s.news.append(item)
 	news_posted.emit(item)
