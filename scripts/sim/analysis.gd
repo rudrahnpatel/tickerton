@@ -10,7 +10,8 @@ static func measure(c: Dictionary, price: float) -> Dictionary:
 	var p := Biz.year(c, 4)
 	var m := {"price": price, "y": y, "p": p}
 	m.cap = price * y.shares
-	m.eps = y.ni / y.shares
+	# The price is today's, so set it against the newest twelve months of profit there are.
+	m.eps = y.get("ttm", y).ni / y.shares
 	m.pe = price / m.eps if m.eps > 0.0 else NONE
 	m.ps = m.cap / y.sales
 	m.pb = m.cap / y.equity if y.equity > 0.0 else NONE
@@ -166,5 +167,6 @@ static func street_pe(market: Market) -> float:
 	for c in market.s.companies:
 		if not c.bust:
 			var y := Biz.year(c)
-			v.append(market.price(c.id) / (y.ni / y.shares) if y.ni > 0.0 else INF)
+			var ni: float = y.get("ttm", y).ni
+			v.append(market.price(c.id) / (ni / y.shares) if ni > 0.0 else INF)
 	return median(v)

@@ -14,6 +14,8 @@ const LINES := ["TotalRevenue", "OperatingRevenue", "CostOfRevenue", "GrossProfi
 	"AccountsReceivable", "Receivables", "Inventory", "NetPPE", "TotalAssets", "AccountsPayable", "TotalDebt", "StockholdersEquity",
 	"OrdinarySharesNumber", "OperatingCashFlow", "CapitalExpenditure", "ChangeInReceivables", "ChangeInInventory", "ChangeInPayable",
 	"CashDividendsPaid", "IssuanceOfCapitalStock", "RepurchaseOfCapitalStock", "NetIssuancePaymentsOfDebt", "ChangesInCash"]
+const LATEST := ["NetIncomeCommonStockholders", "OperatingRevenue"]  ## also wanted for the last twelve months
+const THIN := 60           ## fewer days than this is not much of a chart
 const GAP := 0.6           ## seconds between requests, which go out one at a time
 const TRIES := 5
 
@@ -21,6 +23,10 @@ var wait_until := 0.0      ## after a refusal, no requests before this time
 var _strikes := 0
 var _queue := []
 var _busy := 0
+var _thin := {}            ## BSE quotes waiting for older prices from the NSE
+
+## Tests use this to point requests at a proxy or a stand-in server.
+var prepare := Callable()
 
 
 func ask_quote(symbol: String, whole: bool = true) -> void:
@@ -29,7 +35,7 @@ func ask_quote(symbol: String, whole: bool = true) -> void:
 
 func ask_accounts(symbol: String) -> void:
 	var now := int(Time.get_unix_time_from_system())
-	var types := ",".join(LINES.map(func(x): return "annual" + x))
+	var types := ",".join(LINES.map(func(x): return "annual" + x) + LATEST.map(func(x): return "trailing" + x))
 	_push(symbol, "accounts", "%s/ws/fundamentals-timeseries/v1/finance/timeseries/%s?type=%s&period1=%d&period2=%d" % [HOST, symbol.uri_encode(), types.uri_encode(), now - 7 * 31557600, now], true)
 
 
@@ -52,6 +58,8 @@ func _process(_delta: float) -> void:
 func _send(job: Array) -> void:
 	var r := HTTPRequest.new()
 	r.timeout = 15.0
+	if prepare.is_valid():
+		prepare.call(r)
 	add_child(r)
 	_busy += 1
 	wait_until = Time.get_unix_time_from_system() + GAP
@@ -67,7 +75,7 @@ func _send(job: Array) -> void:
 
 func _done(job: Array, result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS:
-		failed.emit(job[0], job[1], "No connection to the price service.")
+		_fail(job[0], job[1], "No connection to the price service.")
 		return
 	if code != 200:
 		_strikes += 1
@@ -76,22 +84,61 @@ func _done(job: Array, result: int, code: int, body: PackedByteArray) -> void:
 			job[4] += 1
 			_queue.append(job)
 			return
-		failed.emit(job[0], job[1], "The price service asked us to slow down." if code == 429 else "The price service answered with error %d." % code)
+		_fail(job[0], job[1], "The price service asked us to slow down." if code == 429 else "The price service answered with error %d." % code)
 		return
 	_strikes = 0
 	var data = JSON.parse_string(body.get_string_from_utf8())
 	if job[1] == "quote":
 		var q := read_quote(data)
 		if q.is_empty():
-			failed.emit(job[0], job[1], "The price service sent something unreadable.")
+			_fail(job[0], job[1], "The price service sent something unreadable.")
 		else:
-			quote.emit(job[0], q, job[3])
+			_got(job[0], q, job[3])
 	else:
 		var years := read_accounts(data)
 		if years.size() < 2:
 			failed.emit(job[0], job[1], "No usable accounts were found.")
 		else:
 			accounts.emit(job[0], years)
+
+
+## Yahoo keeps little history for some BSE listings. The NSE listing of the same company trades
+## at almost the same price, so older days come from there. Today's price stays the BSE's own.
+func _got(symbol: String, q: Dictionary, whole: bool) -> void:
+	var twin := symbol.trim_suffix(".NS") + ".BO"
+	if symbol.ends_with(".NS") and _thin.has(twin):
+		var own: Dictionary = _thin[twin]
+		_thin.erase(twin)
+		quote.emit(twin, graft(q, own), true)
+	elif whole and symbol.ends_with(".BO") and q.dates.size() < THIN:
+		_thin[symbol] = q
+		ask_quote(symbol.trim_suffix(".BO") + ".NS")
+	else:
+		quote.emit(symbol, q, whole)
+
+
+func _fail(symbol: String, kind: String, why: String) -> void:
+	var twin := symbol.trim_suffix(".NS") + ".BO"
+	if kind == "quote" and symbol.ends_with(".NS") and _thin.has(twin):
+		var own: Dictionary = _thin[twin]
+		_thin.erase(twin)
+		quote.emit(twin, own, true)
+	else:
+		failed.emit(symbol, kind, why)
+
+
+## `own` prices where there are any, `other`'s before that.
+static func graft(other: Dictionary, own: Dictionary) -> Dictionary:
+	var out := own.duplicate()
+	var keep: int = other.dates.bsearch(own.dates[0])
+	for k in ["dates", "o", "h", "l", "c"]:
+		var a = other[k].slice(0, keep)
+		a.append_array(own[k])
+		out[k] = a
+	out.divs = other.divs
+	out.splits = other.splits
+	out.grafted = keep > 0
+	return out
 
 
 # --- reading the answers ---
@@ -176,13 +223,18 @@ static func read_accounts(data: Variant) -> Array:
 	if not rows is Array:
 		return []
 	var by := {}
+	var ttm := {}
 	for r in rows:
 		var type = _dig(r, ["meta", "type", 0])
 		if not (type is String and r.get(type) is Array):
 			continue
 		for x in r[type]:
 			var raw = _dig(x, ["reportedValue", "raw"])
-			if raw is float:
+			if raw is float and String(type).begins_with("trailing"):
+				if x.asOfDate >= ttm.get("date", ""):
+					ttm.date = x.asOfDate
+					ttm[String(type).trim_prefix("trailing")] = float(raw) / 1.0e6
+			elif raw is float:
 				if not by.has(x.asOfDate):
 					by[x.asOfDate] = {"currency": str(x.get("currencyCode", ""))}
 				by[x.asOfDate][String(type).trim_prefix("annual")] = float(raw) / 1.0e6
@@ -201,6 +253,8 @@ static func read_accounts(data: Variant) -> Array:
 				out[k].shares *= roundf(ratio * 2.0) / 2.0
 	for y in out:
 		y.eps = y.ni / y.shares
+	if not out.is_empty() and ttm.has(LATEST[0]) and ttm.date > out[-1].date:
+		out[-1].ttm = {"date": ttm.date, "ni": ttm[LATEST[0]]}
 	return out
 
 

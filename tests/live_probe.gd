@@ -92,7 +92,22 @@ func _init() -> void:
 	job[4] = Feed.TRIES
 	f._done(job, HTTPRequest.RESULT_SUCCESS, 429, PackedByteArray())
 	ok("gives up in the end", gave_up[0] == 1 and f._queue.is_empty())
+	# a thin BSE history is filled in from the NSE, but today's price stays the BSE's own
+	var got := []
+	f.quote.connect(func(s, q, _w): got.append([s, q]))
+	var many := range(80).map(func(_i): return [100.0, 101.0, 99.0, 100.0])
+	var bo := Feed.read_quote(answer([[99.0, 99.5, 98.0, 98.5]], 19800, 555, DAY0 * 86400 + 36000 - 19800, "INR"))
+	bo.dates[0] = DAY0 + 79
+	f._queue.clear()
+	f._got("X.BO", bo, true)
+	ok("asks the NSE", got.is_empty() and f._queue.size() == 1 and f._queue[0][0] == "X.NS")
+	f._got("X.NS", Feed.read_quote(answer(many, 19800, 555, (DAY0 + 79) * 86400 + 36000 - 19800, "INR")), true)
+	ok("grafts", got.size() == 1 and got[0][0] == "X.BO" and got[0][1].c.size() == 80 and got[0][1].c[-1] == 98.5 and got[0][1].price == 98.5 and got[0][1].grafted)
 	f.free()
+	var fresh := books("INR")
+	fresh.timeseries.result.append({"meta": {"type": ["trailingNetIncomeCommonStockholders"]}, "trailingNetIncomeCommonStockholders": [{"asOfDate": "2026-09-30", "currencyCode": "INR", "reportedValue": {"raw": 150e6}}]})
+	var fy := Feed.read_accounts(fresh)
+	ok("latest twelve months", fy.size() == 2 and fy[1].ttm.ni == 150.0 and fy[1].ni == 120.0)
 
 	for key in ["nse", "bse", "us"]:
 		var off := 19800 if key != "us" else -18000

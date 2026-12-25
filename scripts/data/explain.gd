@@ -105,7 +105,7 @@ static func sum(k: String, m: Dictionary) -> String:
 	var y: Dictionary = m.y
 	var p: Dictionary = m.p
 	match k:
-		"pe": return "Price %s ÷ profit per share %s" % [Fmt.price(m.price), Fmt.price(m.eps)]
+		"pe": return "Price %s ÷ profit per share %s%s" % [Fmt.price(m.price), Fmt.price(m.eps), ", twelve months to %s" % CompanyScreen.month(y.get("ttm", y).date) if y.has("date") else ""]
 		"fcf_yield": return "Free cash %s ÷ company price %s" % [Fmt.money_m(y.fcf), Fmt.money_m(m.cap)]
 		"yield": return "Dividend %s ÷ price %s" % [Fmt.price(m.dividend), Fmt.price(m.price)]
 		"growth": return "Sales %s, a year earlier %s" % [Fmt.money_m(y.sales), Fmt.money_m(p.sales)]

@@ -65,6 +65,8 @@ static func _big(a: float) -> String:
 		if a >= 99999.5:
 			return "%.2f lakh cr" % (a / 100000.0)
 		return ("%s cr" % commas(roundi(a))) if a >= 99.95 else ("%.1f cr" % a)
+	if a >= 999995.0:
+		return "%.2ftn" % (a / 1000000.0)
 	if a >= 1000.0:
 		return "%.2fbn" % (a / 1000.0)
 	return ("%dm" % roundi(a)) if a >= 99.95 else ("%.1fm" % a)

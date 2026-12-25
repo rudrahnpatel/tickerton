@@ -1,6 +1,6 @@
 extends Node
 ## Plays the real game through its real screens and checks the rules hold.
-## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>
+## godot --headless res://tests/play.tscn -- lessons|games|season <from> <to>|screens <0-2>|live <nse|bse|us>|real <nse|bse|us>
 var main: Main
 var fails := 0
 var checks := 0
@@ -293,6 +293,39 @@ func _ticket(id: int, starts: String) -> void:
 	if go.size() == 1:
 		go[0].pressed.emit()
 	ok(not main.sheet_open(), "ticket closed")
+
+# --- the real thing: opens a market over the network. Not part of tools/test.sh.
+
+func real() -> void:
+	var a := OS.get_cmdline_user_args()
+	var key := a[1]
+	var env := OS.get_environment("HTTPS_PROXY").trim_prefix("http://").trim_suffix("/")
+	App.feed.prepare = func(r: HTTPRequest):
+		if env != "":
+			r.set_https_proxy(env.get_slice(":", 0), int(env.get_slice(":", 1)))
+		var ca := OS.get_environment("SSL_CERT_FILE")
+		if ca != "":
+			var chain := X509Certificate.new()
+			chain.load(ca)
+			r.set_tls_options(TLSOptions.client(chain))
+	var t := Time.get_ticks_msec()
+	var end := [""]
+	App.joined.connect(func(_k): end[0] = "opened")
+	App.join_failed.connect(func(why): end[0] = "failed: " + why)
+	App.join(key)
+	while end[0] == "" and Time.get_ticks_msec() - t < 100000:
+		await frames()
+	print("%s: %s after %.0f s" % [key, end[0], (Time.get_ticks_msec() - t) / 1000.0])
+	if end[0] != "opened":
+		return
+	var m: LiveMarket = App.market
+	print("companies %d, still missing %s, status %s" % [m.s.companies.size(), m.missing().map(func(x): return x.ticker), m.status(App.clock(), "")])
+	print("fund %s, %d days" % [Fmt.price(m.price(-1)), m.s.fund.size()])
+	for c in m.s.companies:
+		var x := Analysis.measure(c, m.price(c.id))
+		var last: Dictionary = c.years[-1].get("ttm", c.years[-1])
+		print("  %-14s %10s  days %d%s  profit to %s  P/E %s  cap %s" % [Companies.now[c.id].name, Fmt.price(x.price), c.c.size(), " (older from NSE)" if c.get("grafted", false) else "", last.date, Fmt.ratio(x.pe), Fmt.money_m(x.cap)])
+	print("order: ", App.order({"id": 0, "side": "buy", "n": 2, "reason": "hunch", "checks": [], "stop": 0.0}))
 
 # --- open everything everywhere
 

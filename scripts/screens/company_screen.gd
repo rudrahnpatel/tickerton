@@ -437,6 +437,8 @@ func _chart_tab() -> void:
 		hi = maxf(hi, c.h[i])
 	t[1].add_child(Kit.bullet("arrow-down", Kit.INK_SOFT, "%s low %s. Buyers turned up around there before (support)." % [known, Fmt.price(lo)]))
 	t[1].add_child(Kit.bullet("arrow-up", Kit.INK_SOFT, "%s high %s. Sellers turned up around there before (resistance)." % [known, Fmt.price(hi)]))
+	if c.get("grafted", false):
+		t[1].add_child(Kit.label("Older prices on this chart are from the NSE, because few were available for the BSE. The two are nearly always within a fraction of a percent.", 15, Kit.INK_SOFT, "body", true))
 	t[1].add_child(Kit.label("A chart shows what people did with the shares. It says nothing about whether the business is any good.", 15, Kit.INK_SOFT, "body", true))
 	_body.add_child(t[0])
 
