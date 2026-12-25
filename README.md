@@ -31,6 +31,8 @@ The practice town works offline.
 
 ## Live markets
 
+![The NSE street with real companies, their published accounts and prices](docs/live.png)
+
 | Market | Companies | Starting money |
 |---|---|---|
 | NSE | 12, such as Reliance, TCS and Titan | ₹1,00,000 |
